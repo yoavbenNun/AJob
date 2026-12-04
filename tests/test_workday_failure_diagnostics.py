@@ -110,3 +110,44 @@ def test_error_body_timeout_cannot_hide_denial_or_trigger_more_queries(monkeypat
     assert result.failure_details['http_status'] == status
     assert result.failure_details['exception_type'] == 'HTTPError'
     assert result.failure_details['body_kind'] == 'unread'
+
+
+def test_workday_429_after_success_retains_listings_but_stops_requesting_details(monkeypatch):
+    from types import SimpleNamespace
+    from src.scrapers.budgeted_scan import source_worker
+
+    calls = []
+    def fetch(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:  # location metadata
+            return Response(b'{"jobPostings":[]}')
+        if len(calls) == 2:
+            return Response(b'{"jobPostings":[{"title":"Software Engineer Student",'
+                            b'"externalPath":"/job/Israel/Software-Engineer-Student_REQ1",'
+                            b'"locationsText":"Israel, Haifa"}],"total":1}')
+        raise HTTPError(COMPANY.careers_url, 429, 'rate limited',
+                        {'Content-Type': 'text/html', 'Retry-After': '2700'},
+                        BytesIO(b'<html>rate limited</html>'))
+    monkeypatch.setattr('src.scrapers.careers_scraper.urlopen', fetch)
+    monkeypatch.setattr('src.scrapers.budgeted_scan.os.setsid', lambda: None, raising=False)
+    monkeypatch.setattr('src.scrapers.budgeted_scan._enrich_job',
+                        lambda *args: pytest.fail('A denied listing must not trigger detail requests'))
+    events = []
+    source_worker(COMPANY, 1000, 1, True,
+                  SimpleNamespace(send=events.append, close=lambda: None))
+    assert len(calls) == 3
+    assert any(e[0] == 'job' and e[1] and not e[3] for e in events)
+    assert not any(e[0] in {'done', 'closure_snapshot'} for e in events)
+    assert events[-1][2]['stage'] == 'search'
+    assert events[-1][2]['workday_retry_seconds'] == 2700
+
+
+@pytest.mark.parametrize('raw,expected', [(None, 1800), ('private-invalid', 1800),
+    ('0', 60), ('2700', 2700), ('Wed, 01 Jul 2026 06:00:00 GMT', 2580),
+    ('9999999999', 604800)])
+def test_retry_after_duration_uses_only_bounded_seconds(raw, expected):
+    from datetime import datetime
+    from src.scrapers.workday_http import workday_retry_seconds
+
+    error = HTTPError(COMPANY.careers_url, 429, '', {} if raw is None else {'Retry-After': raw}, None)
+    assert workday_retry_seconds(error, datetime.fromisoformat('2026-07-01T05:17:00+00:00')) == expected

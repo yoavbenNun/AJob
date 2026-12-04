@@ -1,11 +1,38 @@
 """Bounded Workday JSON decoding with metadata-only failure diagnostics."""
 
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import json
+from math import ceil
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+
+
+WORKDAY_RATE_LIMIT_DEFAULT_SECONDS = 30 * 60
+WORKDAY_RATE_LIMIT_MAX_SECONDS = 7 * 24 * 60 * 60
+
+
+def workday_retry_seconds(error, now=None):
+    """Project a 429 Retry-After to a bounded delay; never retain raw headers."""
+    headers = error.headers
+    raw = headers.get('Retry-After', '') if headers is not None else ''
+    raw = raw.strip() if isinstance(raw, str) else ''
+    if not raw or len(raw) > 120:
+        return WORKDAY_RATE_LIMIT_DEFAULT_SECONDS
+    if raw.isascii() and raw.isdigit():
+        seconds = int(raw)
+    else:
+        try:
+            target = parsedate_to_datetime(raw)
+            if target.tzinfo is None:
+                return WORKDAY_RATE_LIMIT_DEFAULT_SECONDS
+            seconds = ceil((target - (now or datetime.now(timezone.utc))).total_seconds())
+        except (ValueError, TypeError, OverflowError):
+            return WORKDAY_RATE_LIMIT_DEFAULT_SECONDS
+    return min(WORKDAY_RATE_LIMIT_MAX_SECONDS, max(60, seconds))
 
 
 class WorkdayResponseError(ValueError):

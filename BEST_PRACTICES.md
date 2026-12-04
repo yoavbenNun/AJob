@@ -636,3 +636,9 @@ reusable lesson appears.
 
 - Production database diagnostics must prove READ ONLY inside the transaction;
   report missing, inaccessible and RLS-hidden metadata as distinct unknowns.
+
+- A Workday listing 429 must stop further requests to that company in the
+  current scan, including detail requests for already discovered candidates.
+  Keep those candidates unverified and coverage incomplete. Persist only a
+  bounded retry time, use a 30-minute fallback without a usable Retry-After,
+  and let healthy companies proceed while the affected company cools down.

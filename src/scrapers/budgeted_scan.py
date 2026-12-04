@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from src.filtering.job_filter import classify_job, prefilter_job, needs_google_early_evidence
 from src.scrapers.amazon import amazon_job_id, amazon_url_index, supported as supports_amazon
 from src.scrapers import apple, google
-from src.scrapers.careers_scraper import CareersScraper, _enrich_job
+from src.scrapers.careers_scraper import CareersScraper, _enrich_job, workday_listing_denied
 from src.scrapers.greenhouse import is_greenhouse_board
 from src.scrapers.failure_diagnostics import source_failure
 from src.scrapers.paused_sources import supported
@@ -87,14 +87,14 @@ def source_worker(company, timeout_ms, max_pages, headless, pipe):
         # Fetch time includes HTTP, browser rendering and feed decoding. CPU
         # filtering is measured separately; no claim of pure wire-level timing.
         if result.error and not ((supports_amazon(company) or apple.supported(company)
-                                  or google.supported(company)) and result.jobs):
+                                  or google.supported(company) or workday_listing_denied(result)) and result.jobs):
             pipe.send(("error", "SourceFetchError", getattr(result, 'failure_details', {})))
             return
         if not result.error and getattr(result, 'closure_snapshot', None):
             pipe.send(('closure_snapshot', result.closure_snapshot))
         pipe.send(("found", len(result.jobs)))
         detail_failures = 0
-        detail_blocked = False
+        detail_blocked = workday_listing_denied(result)
         for job in result.jobs:
             invalid_detail = None
             pipe.send(("phase", "processing"))
