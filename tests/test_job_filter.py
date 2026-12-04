@@ -281,3 +281,21 @@ def test_negated_duty_cannot_be_replaced_by_software_qualification() -> None:
         "Requirements:\nSoftware development coursework."
     )
     assert classify_job(job).relevant is False
+
+
+@pytest.mark.parametrize("description", [
+    "Prepare monthly dashboards. Basic Qualifications: Experience to build data pipelines.",
+    "The intern will not build data pipelines; the role prepares monthly dashboards.",
+])
+def test_data_intern_requires_affirmative_pipeline_duties(description):
+    job = make_job("Data Engineer Intern")
+    job.description = description
+    assert prefilter_job(job).relevant
+    assert not classify_job(job).relevant
+
+
+def test_pipeline_duties_do_not_override_seniority_or_non_engineering_title():
+    for title in ("Senior Data Engineer Intern", "Data Analyst Intern"):
+        job = make_job(title)
+        job.description = "Build data pipelines and automate data pipelines."
+        assert not classify_job(job).relevant

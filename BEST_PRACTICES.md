@@ -52,9 +52,11 @@
 - PostgreSQL URI query options can override the database or host; bind approvals
   to the effective target or reject overriding and ambiguous connection options.
 
-- Amazon's Israel search treats student and intern differently. Keep both
-  bounded queries, deduplicate by requisition ID, and reuse a stored URL
-  before persistence so rediscovery cannot reset status or enqueue mail.
+- Amazon's Israel search treats software student, software intern, and data
+  engineer intern differently. Keep bounded queries, deduplicate by requisition
+  ID, and reuse stored URLs before persistence to preserve status and mail history.
+  Confirm a facet affects the JSON response before relying on it; the web UI's
+  Student Programs parameter alone may return unfiltered JSON.
 
 - Workday HTML cleanup can remove list markers and blank lines; test role previews
   against the stored plain text, and keep adjacent restrictions with their duties.
@@ -120,6 +122,10 @@ reusable lesson appears.
   spawned test workers must not recursively start another complete pytest run.
 
 ## Environment and verification
+
+- If a dashboard request fails inside framework telemetry before a route runs,
+  compare resolved dependency versions with the last green build. Match runtime
+  and CI constraints, and verify a real route rather than skipping UI tests.
 
 - Playwright's bundled Node must start before --with-deps can install browser
   libraries. Bootstrap its loader prerequisites (such as libatomic1 on slim

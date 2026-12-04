@@ -7,6 +7,9 @@ python-bidi>=0.6,<1.0
 pytest>=9.0.3,<10.0
 psycopg[binary]>=3.2,<4.0
 fastapi>=0.115,<1.0
+# FastAPI 0.165.1 still passes positional arguments to the logs API.
+# Remove once its compatibility with OpenTelemetry 1.46+ is verified.
+opentelemetry-api>=1.45.3,<1.46
 jinja2>=3.1,<4.0
 uvicorn[standard]>=0.34,<1.0
 httpx>=0.28,<1.0

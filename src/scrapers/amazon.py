@@ -15,6 +15,9 @@ HOST = "www.amazon.jobs"
 JOB_PATH = re.compile(r"/en/jobs/([1-9][0-9]*)(?:/[a-zA-Z0-9_-]+)?/?")
 PAGE_SIZE = 10
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+# The public endpoint's keyword searches return different requisitions.
+# Preserve the existing searches and reserve a smaller share for data roles.
+SEARCH_QUERIES = (("software student", 0.4), ("software intern", 0.4), ("data engineer intern", 0.2))
 
 
 def amazon_job_id(url):
@@ -65,10 +68,9 @@ def discover(company, timeout_ms, max_pages):
     jobs = {}
     partial = False
     deadline = time.monotonic() + timeout_ms / 1000
-    for query in ("software student", "software intern"):
-        # Give each query its own bounded share so a slow first query cannot
-        # ordinarily consume the second query's entire budget.
-        query_deadline = min(deadline, time.monotonic() + timeout_ms / 2000)
+    for query, share in SEARCH_QUERIES:
+        # Bound each search separately; one slow search must not use all the time.
+        query_deadline = min(deadline, time.monotonic() + timeout_ms / 1000 * share)
         seen = set()
         for page in range(max_pages):
             offset = page * PAGE_SIZE
