@@ -298,3 +298,49 @@ def test_new_worker_rejects_old_schema_without_modifying_it(tmp_path):
     assert len(repo.list_all()) == 1
     with repo._connect() as connection:
         assert not connection.execute("SELECT name FROM sqlite_master WHERE name='scan_windows'").fetchone()
+
+
+@pytest.mark.parametrize('delay', [1800, 4 * 3600])
+def test_workday_cooldown_preserves_healthy_sources_and_survives_wakes(environment, delay):
+    repo, clock = environment
+    companies = COMPANIES + [Company('Limited', 'https://limited.wd1.myworkdayjobs.com/en-US/Jobs')]
+    calls = []
+
+    def scan(remaining, store, run, slot, **options):
+        calls.append([c.name for c in remaining])
+        statuses = []
+        for company in remaining:
+            limited = company.name == 'Limited' and len(calls) == 1
+            metrics = {'status': 'failed' if limited else 'full'}
+            if limited:
+                metrics['failure_details'] = {'http_status': 429, 'workday_retry_seconds': delay}
+            statuses.append(metrics['status'])
+            store.record_metrics(run, company.name, metrics)
+        return DurableSummary(status='partial' if 'failed' in statuses else 'full',
+                              failures=statuses.count('failed'))
+
+    def wake():
+        return scheduled_tick(companies, repo, SETTINGS, clock=clock, scanner=scan,
+                              sender=lambda *args: None)
+
+    assert wake() == 1
+    if delay == 1800:
+        clock.advance(minutes=29)
+        wake()
+        assert calls == [['Synthetic', 'Limited']]
+        clock.advance(minutes=1)
+        assert wake() == 0
+        assert calls[-1] == ['Limited']
+    else:
+        clock.advance(hours=3)  # next window, original cooldown still active
+        wake()
+        assert calls == [['Synthetic', 'Limited'], ['Synthetic']]
+        store = WindowStore(repo, clock)
+        try:
+            assert store.report(1)[1]['scan'] == 'partial'
+            assert set(store.workday_cooldowns()) == {'Limited'}
+        finally:
+            store.close()
+        clock.advance(hours=1)
+        wake()
+        assert calls[-1] == ['Limited']

@@ -25,7 +25,7 @@ from src.scrapers.paused_sources import scan_public_feed, supported as supports_
 from src.scrapers.fives import scan_jobs as scan_fives_jobs, supported as supports_fives
 from src.scrapers.workday_details import workday_urls, legacy_workday_url, fetch_workday_detail, workday_location
 from src.scrapers.failure_diagnostics import source_failure
-from src.scrapers.workday_http import read_json_response
+from src.scrapers.workday_http import read_json_response, workday_retry_seconds
 from src.scrapers.workday_search import israel_facet, explicitly_israel, contradicts_israel_filter, search_payload
 
 WORKDAY_SEARCH_TERMS = (
@@ -325,6 +325,12 @@ class CareersScraper:
             with response:
                 return read_json_response(response, endpoint, validate=search_payload)
 
+        def diagnostic(error, stage):
+            result = source_failure(error, stage)
+            if isinstance(error, HTTPError) and error.code == 429:
+                result['workday_retry_seconds'] = workday_retry_seconds(error)
+            return result
+
         try:
             # Metadata request is bounded and is not counted as a discovery scan.
             facets = israel_facet(fetch({}, '', 0, limit=1, timeout=min(10, max(1, self.timeout_ms // 1000))))
@@ -335,11 +341,11 @@ class CareersScraper:
             facets = None
             metrics['location_filter_status'] = 'metadata_failed'
             metrics['metadata_error'] = type(error).__name__
-            metrics['metadata_failure'] = source_failure(error, 'metadata')
+            metrics['metadata_failure'] = diagnostic(error, 'metadata')
             if isinstance(error, HTTPError) and error.code in {403, 429}:
                 metrics['coverage_limited'] = True
                 return CompanyScanResult(company, error='Workday access denied', collection_metrics=metrics,
-                                         failure_details=source_failure(error, 'metadata'))
+                                         failure_details=metrics['metadata_failure'])
 
         blocked = False
         scope_urls = {'focused': set(), 'global': set()}
@@ -388,7 +394,7 @@ class CareersScraper:
                     except Exception as error:
                         query_completed = False
                         request_errors.append(type(error).__name__)
-                        last_failure = source_failure(error, 'search')
+                        last_failure = diagnostic(error, 'search')
                         blocked = isinstance(error, HTTPError) and error.code in {403, 429}
                         break
                 if scope == 'global' and query_completed:
@@ -413,7 +419,19 @@ class CareersScraper:
             detail = "; ".join(request_errors[:2]) or "no query completed"
             return CompanyScanResult(company=company, error=f"Workday API failed: {detail}", collection_metrics=metrics,
                                      failure_details=last_failure)
+        if blocked:
+            # Keep postings already seen, but do not treat a denied search as
+            # complete or request additional details from the same source.
+            return CompanyScanResult(company=company, jobs=list(jobs_by_url.values()),
+                                     error='Workday access denied', collection_metrics=metrics,
+                                     failure_details=last_failure)
         return CompanyScanResult(company=company, jobs=list(jobs_by_url.values()), collection_metrics=metrics)
+
+
+def workday_listing_denied(result):
+    details = getattr(result, 'failure_details', None) or {}
+    return (result.error == 'Workday access denied'
+            and details.get('http_status') in {403, 429})
 
 
 def scan_companies(
@@ -446,7 +464,8 @@ def scan_companies(
                 if result.error:
                     summary.failures += 1
                     print(f"  Failed: {result.error}")
-                    if not ((supports_amazon(company) or apple.supported(company) or google.supported(company)) and result.jobs):
+                    if not ((supports_amazon(company) or apple.supported(company) or google.supported(company)
+                             or workday_listing_denied(result)) and result.jobs):
                         continue
                 amazon_urls = (amazon_url_index(item.job_url for item in repository.list_all())
                                if supports_amazon(company) and result.jobs else {})
@@ -458,7 +477,7 @@ def scan_companies(
                 summary.jobs_found += len(result.jobs)
                 relevant_for_company = 0
                 detail_failure_reported = False
-                detail_blocked = False
+                detail_blocked = workday_listing_denied(result)
                 for job in result.jobs:
                     stored_url = (amazon_urls.get(amazon_job_id(job.job_url))
                                   or apple_urls.get(apple.job_id(job.job_url))

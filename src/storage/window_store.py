@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import uuid
 
+from src.scrapers.workday_http import WORKDAY_RATE_LIMIT_MAX_SECONDS
 from src.scheduling.israel_schedule import ISRAEL_TIMEZONE
 from src.storage.scan_store import ScanStore
 
@@ -128,6 +129,30 @@ class WindowStore(ScanStore):
             if not row or row['status'] != 'running' or row['run_id'] != owner or min(row['lease_until'], row['deadline_at']) <= now:
                 raise LeaseLost('Scan ownership expired')
 
+    def record_metrics(self, run_id, company, metrics):
+        details = metrics.get('failure_details', {})
+        delay = details.get('workday_retry_seconds')
+        if details.get('http_status') == 429 and type(delay) is int and 0 < delay <= WORKDAY_RATE_LIMIT_MAX_SECONDS:
+            metrics = dict(metrics, workday_retry_not_before=stamp(self.clock() + timedelta(seconds=delay)))
+        super().record_metrics(run_id, company, metrics)
+
+    def workday_cooldowns(self):
+        now = self.clock()
+        lower = stamp(now - timedelta(seconds=WORKDAY_RATE_LIMIT_MAX_SECONDS, hours=2))
+        sql = ("SELECT m.company,m.metrics FROM scan_source_metrics m JOIN scan_runs r ON r.run_id=m.run_id "
+               "WHERE r.started_at>=? AND m.metrics LIKE ?")
+        cooldowns = {}
+        for row in self.execute(sql, (lower, '%"workday_retry_not_before"%')):
+            raw = json.loads(row['metrics']).get('workday_retry_not_before')
+            try:
+                until = datetime.fromisoformat(raw)
+            except (TypeError, ValueError):
+                continue
+            if until.tzinfo is not None and until > now:
+                company = row['company']
+                cooldowns[company] = max(until, cooldowns.get(company, now))
+        return cooldowns
+
     def completed_sources(self, slot):
         # Metrics are JSON text on both supported adapters.
         full = set()
@@ -145,10 +170,19 @@ class WindowStore(ScanStore):
             summary.status = 'full'
         elif completed and summary.status == 'failed':
             summary.status = 'partial'
+        now = self.clock()
+        retry_at = now + timedelta(minutes=5)
+        if summary.status != 'full':
+            window = self.execute('SELECT deadline_at FROM scan_windows WHERE slot_key=?', (slot,)).fetchone()
+            latest_start = datetime.fromisoformat(window['deadline_at']) - timedelta(minutes=11)
+            eligible = set(enabled_names) - completed
+            waits = [until for name, until in self.workday_cooldowns().items()
+                     if name in eligible and until <= latest_start]
+            retry_at = max([retry_at, *waits])
         with self.transaction():
             self.validate_write()
-            self.execute('UPDATE scan_runs SET status=?,finished_at=?,summary=? WHERE run_id=?', (summary.status, stamp(self.clock()), json.dumps(summary.counters()), run_id))
-            self.execute("UPDATE scan_windows SET status=?,finished_at=?,lease_until=NULL,retry_at=?,error_type=? WHERE slot_key=? AND run_id=?", (summary.status, stamp(self.clock()), stamp(self.clock() + timedelta(minutes=5)), '' if summary.status == 'full' else 'SourceFailureOrBudget', slot, run_id))
+            self.execute('UPDATE scan_runs SET status=?,finished_at=?,summary=? WHERE run_id=?', (summary.status, stamp(now), json.dumps(summary.counters()), run_id))
+            self.execute("UPDATE scan_windows SET status=?,finished_at=?,lease_until=NULL,retry_at=?,error_type=? WHERE slot_key=? AND run_id=?", (summary.status, stamp(now), stamp(retry_at), '' if summary.status == 'full' else 'SourceFailureOrBudget', slot, run_id))
         self.scan_owner = None
 
     def prepare_batch(self, slot):

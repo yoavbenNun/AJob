@@ -40,7 +40,16 @@ def scheduled_tick(companies, repository, settings, *, recommendations=None,
                 result = DurableSummary(status='failed', failures=1)
             else:
                 completed = store.completed_sources(slot)
-                remaining = [c for c in companies if c.enabled and c.name not in completed]
+                pending = [c for c in companies if c.enabled and c.name not in completed]
+                cooldowns = store.workday_cooldowns()
+                remaining = [c for c in pending if c.name not in cooldowns]
+                deferred = [c for c in pending if c.name in cooldowns]
+                for company in deferred:
+                    metrics = dict(status='partial', error_type='WorkdayRateLimitCooldown')
+                    store.record_metrics(run_id, company.name, metrics)
+                    print(json.dumps(dict(event='source_deferred', company=company.name,
+                                          reason=metrics['error_type'],
+                                          retry_not_before=cooldowns[company.name].isoformat())), flush=True)
                 last_heartbeat = [0.0]
                 lost_lease = [False]
                 def cancelled():
@@ -57,7 +66,11 @@ def scheduled_tick(companies, repository, settings, *, recommendations=None,
                 except (RuntimeError, OSError, ValueError) as error:
                     result = DurableSummary(status='partial', failures=1)
                     print(json.dumps(dict(event='scan_error', slot=slot, error_type=type(error).__name__)))
-                if not remaining:
+                if deferred:
+                    result.failures += len(deferred)
+                    if result.status == 'full':
+                        result.status = 'partial'
+                elif not remaining:
                     result.status = 'full'
             try:
                 store.finish_window(run_id, result, [c.name for c in companies if c.enabled])
