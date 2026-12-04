@@ -52,9 +52,11 @@
 - PostgreSQL URI query options can override the database or host; bind approvals
   to the effective target or reject overriding and ambiguous connection options.
 
-- Amazon's Israel search treats student and intern differently. Keep both
-  bounded queries, deduplicate by requisition ID, and reuse a stored URL
-  before persistence so rediscovery cannot reset status or enqueue mail.
+- Amazon's Israel search treats software student, software intern, and data
+  engineer intern differently. Keep bounded queries, deduplicate by requisition
+  ID, and reuse stored URLs before persistence to preserve status and mail history.
+  Confirm a facet affects the JSON response before relying on it; the web UI's
+  Student Programs parameter alone may return unfiltered JSON.
 
 - Workday HTML cleanup can remove list markers and blank lines; test role previews
   against the stored plain text, and keep adjacent restrictions with their duties.

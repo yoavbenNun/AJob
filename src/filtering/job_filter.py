@@ -161,6 +161,13 @@ def classify_job(job: JobPosting) -> FilterDecision:
             any(_positive_software_phrase(clause, term) for term in detail_terms)
             for clause in software_clauses
         )
+        if any(_contains_phrase(title, term) for term in ("data engineer", "data engineering")):
+            develops_software = develops_software or any(
+                _positive_software_phrase(clause, term)
+                for clause in software_clauses
+                for term in ("build data pipelines", "design data pipelines", "implement data pipelines",
+                             "automate data pipelines", "build etl pipelines")
+            )
         if process_quality_title:
             # Preserve genuine coded-test work when the quality title alone no
             # longer suffices. Scope negation to the duty, not supervision or
