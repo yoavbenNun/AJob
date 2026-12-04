@@ -123,6 +123,10 @@ reusable lesson appears.
 
 ## Environment and verification
 
+- If a dashboard request fails inside framework telemetry before a route runs,
+  compare resolved dependency versions with the last green build. Match runtime
+  and CI constraints, and verify a real route rather than skipping UI tests.
+
 - Playwright's bundled Node must start before --with-deps can install browser
   libraries. Bootstrap its loader prerequisites (such as libatomic1 on slim
   Debian) before invoking the CLI; retain actual browser installation and smoke
