@@ -147,6 +147,17 @@ def classify_job(job: JobPosting) -> FilterDecision:
         # action, language and framework in one affirmative duty clause so a
         # manual testing role's separate Python qualification cannot qualify it.
         if _contains_phrase(title, "automation"):
+            # Building the testing platform itself is development work. Bind
+            # the verb to the platform; running tests on it is not equivalent.
+            develops_automation = develops_automation or any(
+                _positive_software_phrase(clause, match.group())
+                for clause in software_clauses
+                for match in re.finditer(
+                    r"\b(?:develop(?:ing)?|build(?:ing)?|implement(?:ing)?|expand(?:ing)?|extend(?:ing)?)"
+                    r"(?: and (?:maintain(?:ing)?|expand(?:ing)?|extend(?:ing)?))?"
+                    r" (?:(?:a|an|the|our|existing|new) ){0,3}"
+                    r"(?:(?:system|test) )?automation (?:test(?:ing)? )?platforms?\b", clause)
+            )
             develops_automation = develops_automation or any(
                 _positive_software_phrase(clause, match.group())
                 and any(_contains_phrase(clause, language) for language in
