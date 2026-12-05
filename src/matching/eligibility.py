@@ -260,6 +260,71 @@ def _completed_semesters(clause: str, resume: ResumeProfile):
     return f'At least {required[1]} completed semesters required; completion is not verified.'
 
 
+_WORK_YEARS = re.compile(
+    r"\b([1-9]\d*|one|two|three|four|five|six|seven|eight|nine|ten)\s*"
+    r"(?:\+|[-–]\s*\d+|to\s*\d+)?\s+years?\b"
+    r"\s*(?:of\s+)?(?:prior\s+)?"
+    r"(?:professional\s+|industry\s+|industrial\s+|commercial\s+|relevant\s+|"
+    r"work\s+|post[- ]graduation\s+|software (?:engineering|development)\s+|"
+    r"production\s+|hands[- ]on\s+){0,3}experience\b"
+)
+_PRIOR_EMPLOYMENT = re.compile(
+    r"\b(?:(?:prior|previous) (?:professional |industry |commercial )?work|"
+    r"(?:prior |previous )?(?:professional|industry|commercial)|"
+    r"prior employment) experience\b"
+)
+_OPTIONAL_SECTION = r"^(?:preferred (?:qualifications|requirements)|nice to have|(?:an )?advantage|what sets you apart)\b"
+_OTHER_SECTION = r"^(?:responsibilities|what you(?:'ll| will) do|benefits|about us|what we offer)\b"
+
+
+def requires_prior_work_experience(job: JobPosting) -> bool:
+    """Personal feed constraint, independent of score and resume availability."""
+    for source, initially_required in ((job.description, False), (job.requirements, True)):
+        required, preferred = initially_required, False
+        for raw in _normalize(clean_job_text(source)).splitlines():
+            line = raw.strip(' -•\t')
+            if re.match(_OPTIONAL_SECTION, line):
+                required, preferred = False, True
+            elif re.match(QUALIFICATION_HEADING, line):
+                required, preferred = True, False
+            elif re.match(_OTHER_SECTION, line):
+                required, preferred = False, False
+            for clause in re.split(r';|[.!?]\s+|\s+but\s+', line):
+                if preferred or re.search(PREFERRED, clause):
+                    continue
+                if not (required or re.search(r'\b(?:must|required|mandatory|minimum|at least)\b', clause)):
+                    continue
+                if re.search(r'\b(?:no|without)\s+(?:\w+\s+){0,4}experience\b|'
+                             r'\b(?:0|zero)\s*(?:[-–]|to)\s*\d+\s+years?\b', clause):
+                    continue
+                if _WORK_YEARS.search(clause) or _PRIOR_EMPLOYMENT.search(clause):
+                    return True
+    return False
+
+
+def has_verified_part_time_hours(job: JobPosting) -> bool:
+    """Use role metadata or explicit hours, never infer hours from 'student'."""
+    body = _normalize(job.title + '\n' + clean_job_text(job.description)
+                      + '\n' + clean_job_text(job.requirements))
+    full_time = re.search(r'(?m)^(?:time type\s*:\s*)?full[ -]time[.!]?\s*$|'
+                          r'\b(?:full[ -]time (?:position|role|job|internship)|40\s*hours? per week)\b', body)
+    if full_time or re.search(r"\b(?:not available|not offered|not eligible) (?:on a |for )?part[ -]time\b", body):
+        return False
+    return bool(re.search(
+        r'(?m)^(?:(?:time type|employment type|job type)\s*:\s*)?part[ -]time[.!]?\s*$|'
+        r'\bpart[ -]time (?:position|role|job|internship|student)\b|\bמשרה חלקית\b|'
+        r'\b(?:available|availability|work(?:ing)?)\s*(?:(?:for|of|minimum of)\s+)?'
+        r'(?:[1-3]|one|two|three)\s+days?\s+(?:per|a)\s+week\b|'
+        r'^\s*(?:weekly hours\s*:\s*)?(?:[1-2]\d|30)\s+hours?\s+per week\b',
+        body))
+
+
+def meets_strict_student_feed(job: JobPosting, status: str) -> bool:
+    """Unknown education or hours belongs in discovery, not recommended matches."""
+    return (status == 'student_eligible' and explicit_computing_student_role(job)
+            and has_verified_part_time_hours(job) and not requires_prior_work_experience(job))
+
+
 def assess_student_eligibility(resume: ResumeProfile, job: JobPosting) -> tuple[str, tuple[str, ...]]:
     """Reject demonstrated conflicts; unknown facts remain reviewable.
 

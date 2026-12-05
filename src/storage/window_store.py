@@ -8,6 +8,9 @@ from src.scheduling.israel_schedule import ISRAEL_TIMEZONE
 from src.storage.scan_store import ScanStore
 
 
+_WORKDAY_FALLBACK_SECONDS = (30 * 60, 2 * 3600, 6 * 3600)
+
+
 def utcnow():
     return datetime.now(timezone.utc)
 
@@ -133,7 +136,27 @@ class WindowStore(ScanStore):
         details = metrics.get('failure_details', {})
         delay = details.get('workday_retry_seconds')
         if details.get('http_status') == 429 and type(delay) is int and 0 < delay <= WORKDAY_RATE_LIMIT_MAX_SECONDS:
-            metrics = dict(metrics, workday_retry_not_before=stamp(self.clock() + timedelta(seconds=delay)))
+            now = self.clock()
+            if details.get('workday_retry_hint') is False:
+                # Ignore deferred wakes: only a real success or a real response
+                # can change the outcome from the last probe of this company.
+                rows = self.execute(
+                    'SELECT m.metrics FROM scan_source_metrics m JOIN scan_runs r ON r.run_id=m.run_id '
+                    'WHERE m.company=? AND m.run_id<>? AND r.started_at>=? ORDER BY r.started_at DESC',
+                    (company, run_id, stamp(now - timedelta(hours=24))),
+                )
+                step = 0
+                for row in rows:
+                    prior = json.loads(row['metrics'])
+                    if prior.get('error_type') == 'WorkdayRateLimitCooldown':
+                        continue
+                    prev = prior.get('workday_fallback_step')
+                    if type(prev) is int and 0 <= prev < len(_WORKDAY_FALLBACK_SECONDS):
+                        step = min(prev + 1, len(_WORKDAY_FALLBACK_SECONDS) - 1)
+                    break
+                delay = max(delay, _WORKDAY_FALLBACK_SECONDS[step])
+                metrics = dict(metrics, workday_fallback_step=step)
+            metrics = dict(metrics, workday_retry_not_before=stamp(now + timedelta(seconds=delay)))
         super().record_metrics(run_id, company, metrics)
 
     def workday_cooldowns(self):

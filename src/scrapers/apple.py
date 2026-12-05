@@ -81,6 +81,49 @@ def read_detail(page, job, timeout_ms, *, diagnostic=None):
     snapshot = page.wait_for_function(
         r"""({title, identity}) => {
             const normalize = text => text.trim().replace(/\s+/g, ' ').toLowerCase();
+            // The same route supplies a structured posting before the React
+            // document renders. Read exact JSON, never execute a script.
+            const bootstrap = Array.from(document.scripts).map(s => s.textContent.trim())
+                .filter(s => /^window\.__staticRouterHydrationData\s*=/.test(s));
+            if (bootstrap.length === 1 && bootstrap[0].length <= 512 * 1024) {
+                try {
+                    const encoded = bootstrap[0].match(
+                        /^window\.__staticRouterHydrationData\s*=\s*JSON\.parse\(("(?:[^"\\]|\\.)*")\);?$/);
+                    if (encoded) {
+                        const state = JSON.parse(JSON.parse(encoded[1]));
+                        const route = state.loaderData?.jobDetails;
+                        const data = route?.jobsData;
+                        const requested = new URL(route.requestUrl);
+                        const fetched = new URL(document.URL);
+                        const validSection = value => typeof value === 'string'
+                            && value.length <= 100000 && /\p{L}.*\p{L}/u.test(value)
+                            && !/^\s*(?:loading\b|please wait\b)/i.test(value)
+                            && !/\b(?:role\s+number|[0-9]{9}-[0-9]{4})\b/i.test(value);
+                        const stripHeading = (value, heading) =>
+                            typeof value === 'string' ? value.replace(heading, '').trim() : '';
+                        const description = stripHeading(data?.description, /^\s*description\s*:?\s*\n/i);
+                        const minimum = stripHeading(data?.minimumQualifications, /^\s*minimum qualifications\s*:?\s*\n/i);
+                        const preferred = stripHeading(data?.preferredQualifications,
+                            /^\s*preferred qualifications\s*:?\s*\n/i);
+                        if (state.errors === null && state.actionData === null
+                            && state.loaderData.root?.locale === 'en-il'
+                            && requested.origin === 'https://jobs.apple.com'
+                            && fetched.origin === requested.origin && requested.pathname === fetched.pathname
+                            && !requested.username && !requested.password
+                            && data?.jobNumber === identity && typeof data.postingTitle === 'string'
+                            && normalize(data.postingTitle) === normalize(title)
+                            && validSection(description) && validSection(minimum)
+                            && (!data.preferredQualifications || validSection(preferred))) {
+                            const requirements = 'Minimum Qualifications\n' + minimum
+                                + (preferred ? '\nPreferred Qualifications\n' + preferred : '');
+                            const detail = 'Description\n' + description + '\n' + requirements;
+                            return {description: detail, requirements, text: detail};
+                        }
+                    }
+                } catch (_) {
+                    // Missing or ambiguous bootstrap never changes DOM validation.
+                }
+            }
             const containers = [...document.querySelectorAll('main')]
                 .filter(node => node.getClientRects().length);
             // Apple exposes the posting under main; there is no trusted per-role

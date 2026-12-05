@@ -50,6 +50,7 @@ jobs:
       AJOB_SCAN_ALERT_DEDUP: ${{ vars.AJOB_SCAN_ALERT_DEDUP }}
       GITHUB_TOKEN: ${{ github.token }}
       CANDIDATE_PROFILE_JSON: ${{ secrets.CANDIDATE_PROFILE_JSON }}
+      AJOB_STRICT_STUDENT_FEED: ${{ vars.AJOB_STRICT_STUDENT_FEED }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -81,6 +82,7 @@ jobs:
           -e GITHUB_REPOSITORY -e GITHUB_RUN_ID -e GITHUB_RUN_ATTEMPT
           -e GITHUB_REF -e GITHUB_EVENT_NAME -e GITHUB_WORKFLOW_REF
           -e CANDIDATE_PROFILE_JSON
+          -e AJOB_STRICT_STUDENT_FEED
           ai-job-search-agent python -m src.main scheduled-tick
       - name: Publish business status independently of workflow result
         if: ${{ always() }}

@@ -228,3 +228,56 @@ def test_non_coding_degree_route_checks_applicant_requirements(title, requiremen
     from src.filtering.job_filter import classify_job
 
     assert classify_job(posting(title, requirements, description)).relevant is expected
+
+
+@pytest.mark.parametrize('requirements,description,blocked', [
+    ('2+ years of experience in software development.', '', True),
+    ('At least two years of software development experience.', '', True),
+    ('', "What you’ll need:\n1 year of professional experience.", True),
+    ('Prior work experience required.', '', True),
+    ('Preferred Qualifications\n2 years of industry experience.', '', False),
+    ('2 years of professional experience is an advantage.', '', False),
+    ('No prior professional experience required.', '', False),
+    ('0-2 years of work experience.', '', False),
+    ('2 years of studies remaining until graduation.', '', False),
+    ('Experience with Python and SQL.', '', False),
+    ('2 years of Python experience.', '', False),
+    ('', 'Our team has two years of experience with its tooling.', False),
+])
+def test_personal_feed_mandatory_experience_scope(requirements, description, blocked):
+    from src.matching.eligibility import requires_prior_work_experience
+    assert requires_prior_work_experience(posting('Software Student', requirements, description)) is blocked
+
+
+def test_personal_cloud_feed_differentiates_required_from_optional_work_experience(monkeypatch):
+    from types import SimpleNamespace
+    from src.main import _cloud_recommendations
+    from src.resume.safe_profile import build_safe_profile
+
+    monkeypatch.setenv('CANDIDATE_PROFILE_JSON', build_safe_profile(STUDENT).to_json())
+    blocked = posting('Software Student', '2 years of experience in software development.')
+    included = posting('QA Student', 'Python.\nPreferred Qualifications\n2 years of industry experience.')
+    assert [r.title for r in _cloud_recommendations(SimpleNamespace(new_jobs=[blocked, included]))] == [
+        'QA Student'
+    ]
+
+
+def test_strict_student_email_requires_verified_hours_and_study(monkeypatch):
+    from types import SimpleNamespace
+    from src.main import _cloud_recommendations
+    from src.resume.safe_profile import build_safe_profile
+
+    monkeypatch.setenv('AJOB_STRICT_STUDENT_FEED', '1')
+    monkeypatch.setenv('CANDIDATE_PROFILE_JSON', build_safe_profile(STUDENT).to_json())
+    baseline = 'Currently pursuing a bachelor degree in software engineering.'
+    positive = posting('Valid Student', baseline, 'Time type: Part Time\nDevelop Python utilities.')
+    absent = posting('Hours Unknown Student', baseline, 'Develop Python utilities.')
+    full = posting('Full-Time Student', baseline, 'Time type: Full Time\nPart-time student projects.')
+    wrong_degree = posting('Other Degree Student', 'B.Sc. student in mechanical engineering only.',
+                           'Time type: Part Time\nDevelop Python utilities.')
+    required = posting('Experienced Student', baseline + '\n2 years of experience.',
+                       'Time type: Part Time\nDevelop Python utilities.')
+    summary = SimpleNamespace(new_jobs=(positive, absent, full, wrong_degree, required))
+    assert [item.title for item in _cloud_recommendations(summary)] == ['Valid Student']
+    monkeypatch.delenv('CANDIDATE_PROFILE_JSON')
+    assert _cloud_recommendations(summary) == ()

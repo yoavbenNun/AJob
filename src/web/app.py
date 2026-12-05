@@ -36,6 +36,7 @@ from src.applications.service import (
 )
 from src.config_loader import load_companies
 from src.matching.resume_matcher import match_resume_to_job
+from src.matching.eligibility import meets_strict_student_feed, requires_prior_work_experience
 from src.location.commute import classify_job_location, resolve_job_destination
 from src.models import JOB_STATUSES, JobPosting
 from src.models import OutreachContact
@@ -51,6 +52,7 @@ from src.outreach.service import (
     validate_approved_body,
 )
 from src.resume.resume_parser import parse_resume
+from src.resume.safe_profile import load_safe_profile_json
 from src.resume.resume_manager import MAX_RESUME_BYTES, get_active_resume, save_active_resume
 from src.resume.tailored_resume import (
     build_tailoring_proposal,
@@ -207,7 +209,9 @@ def create_app(
         paused_companies = [
             configured.name for configured in configured_companies if not configured.enabled
         ]
+        strict_student = os.getenv("AJOB_STRICT_STUDENT_FEED") == "1"
         active_resume = None if cloud_services else get_active_resume(allowed_resume_root)
+        active_profile = None
         job_matches = {}
         resume_match_failed_ids = set()
         resume_match_error = False
@@ -227,14 +231,31 @@ def create_app(
                         # A malformed posting should not disable matching for every job.
                         resume_match_failed_ids.add(job.id)
                         continue
+        if cloud_services and strict_student:
+            try:
+                active_profile = load_safe_profile_json(os.getenv("CANDIDATE_PROFILE_JSON", "")).to_resume_profile()
+            except ValueError:
+                active_profile = None
+            if active_profile is not None:
+                for job in all_jobs:
+                    if job.id is not None:
+                        try:
+                            job_matches[job.id] = match_resume_to_job(active_profile, job)
+                        except Exception:
+                            resume_match_failed_ids.add(job.id)
         candidate_eligible_ids = (
             {
                 job_id for job_id, match in job_matches.items()
                 if match.eligible and match.eligibility_status != 'ineligible'
             }
-            if active_resume is not None and active_profile is not None
+            if active_profile is not None
             else None
         )
+        if strict_student:
+            profile_eligible_ids = candidate_eligible_ids or set()
+            candidate_eligible_ids = {job.id for job in all_jobs
+                if job.id in profile_eligible_ids
+                and meets_strict_student_feed(job, job_matches[job.id].eligibility_status)}
         domestic_jobs = []
         location_review_jobs = []
         for job in all_jobs:
@@ -250,8 +271,11 @@ def create_app(
             "review": location_review_jobs,
         }
         visible_pool = location_pools[location_scope]
+        experience_blocked = {job.id for job in all_jobs if requires_prior_work_experience(job)}
+        candidate_pool = (visible_pool if relevance == "all" else
+                          [job for job in visible_pool if job.id not in experience_blocked])
         jobs = _filter_jobs(
-            visible_pool,
+            candidate_pool,
             status_filter=selected_statuses,
             company=company,
             query=query,
@@ -267,7 +291,7 @@ def create_app(
         companies = sorted({job.company for job in visible_pool}, key=str.casefold)
 
         def is_candidate_relevant(job: JobPosting) -> bool:
-            return job.status != "ignored" and job.is_relevant and (
+            return job.id not in experience_blocked and job.status != "ignored" and job.is_relevant and (
                 candidate_eligible_ids is None
                 or job.id in candidate_eligible_ids
             )
@@ -310,6 +334,7 @@ def create_app(
                 "resume_updated": resume_updated,
                 "resume_error": resume_errors.get(resume_error, ""),
                 "job_matches": job_matches,
+                "strict_student_feed": strict_student,
                 "resume_match_failed_ids": resume_match_failed_ids,
                 "resume_match_error": resume_match_error,
                 "company_logos": COMPANY_LOGOS,

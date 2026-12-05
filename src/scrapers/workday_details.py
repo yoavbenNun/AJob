@@ -116,5 +116,8 @@ def fetch_workday_detail(source, posting_url, expected_title, timeout=20):
     description = clean_job_text(info.get('jobDescription', ''))
     if description_problem(description) or len(description) < 150:
         raise ValueError('Workday detail is missing or invalid')
+    time_type = info.get('timeType')
+    if isinstance(time_type, str) and time_type.strip().casefold() in {'full time', 'part time'}:
+        description = f'Time type: {time_type.strip()}\n' + description
     return WorkdayDetail(public, title, req, title + '\n' + description,
                          workday_location(info.get('location'), info.get('additionalLocations')))
