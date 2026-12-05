@@ -120,6 +120,25 @@ def test_worker_discovery_persists_once_and_remains_reviewable(tmp_path, monkeyp
         store.close()
 
 
+def test_worker_accepts_same_title_system_automation_platform_role(monkeypatch):
+    from src.scrapers import budgeted_scan
+
+    uid = "fd.573"
+    platform_url = URL.replace("79.47a", uid)
+    monkeypatch.setattr(budgeted_scan.os, "setsid", lambda: None, raising=False)
+    monkeypatch.setattr(official_sources, "_read", Mock(side_effect=[
+        listing(card(), card(platform_url)), detail(),
+        detail(url=platform_url, uid=uid.upper(),
+               duty="Help in developing and expanding our system automation testing platform."),
+    ]))
+    events = []
+    budgeted_scan.source_worker(company(), 1000, 1, True,
+                                SimpleNamespace(send=events.append, close=lambda: None))
+    jobs = {event[2].job_url: (event[1], event[3]) for event in events if event[0] == "job"}
+    assert jobs == {URL: (True, True), platform_url: (True, True)}
+    assert events[-1] == ("done",)
+
+
 def test_failed_detail_preserves_other_verified_discoveries_and_reports_partial(monkeypatch):
     from src.scrapers import budgeted_scan
 
@@ -173,6 +192,14 @@ def test_no_detail_requests_for_prefiltered_senior_or_nonengineering_jobs(monkey
 
 @pytest.mark.parametrize("title,duty,relevant", [
     (TITLE, DUTY, True),
+    (TITLE, "Assist in developing and maintaining our system automation testing platform.", True),
+    (TITLE, "Help in developing and expanding the automation platform for other teams.", True),
+    (TITLE, "Build a test automation platform for regression testing.", True),
+    (TITLE, "Do not develop or run manual checks on our automation platform.", False),
+    (TITLE, "You will not be expected to develop our automation platform.", False),
+    (TITLE, "Run manual regression tests using our automation testing platform.", False),
+    (TITLE, "Run manual tests.\nRequirements\nExperience developing an automation platform.", False),
+    ("Marketing Automation Student", "Develop the automation platform.", False),
     (TITLE, "Write automated tests using a Java integration test framework", True),
     (TITLE, "Do not develop automated tests within our Python test framework", False),
     (TITLE, "Never extend automated tests within our Python test framework", False),

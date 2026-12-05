@@ -6,7 +6,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from src.models import JobPosting, ResumeProfile
-from src.job_content import description_problem, clean_job_text
+from src.job_content import description_problem, clean_job_text, QUALIFICATION_HEADING
 
 
 DEGREE = r"\b(?:bsc|bs|bachelor'?s?|degree)\b"
@@ -149,6 +149,52 @@ def student_acceptance_evidence(text: str) -> bool:
           + BACHELORS + r'\s+(?:degree\s+)?students?\b', text))
 
 
+_COMPUTING_FIELD = r"\b(?:software engineering|computer science|[לב]?(?:הנדסת תוכנה|מדעי המחשב))\b"
+_STUDENT_TITLE = r"\b(?:student|intern|internship|סטודנט(?:ית|ים|יות)?)\b"
+_CANDIDATE_STUDY = (
+    r"\b(?:pursuing|enrolled (?:in|as)|studying|students? (?:in|of|who)|"
+    r"(?:bsc|bachelor'?s?|undergraduate) students?|"
+    r"סטודנט(?:ית|ים|יות)? (?=[לב]?(?:הנדסת תוכנה|מדעי המחשב))|לומד(?:ת|ים|ות)?(?: לתואר)?)"
+)
+_STUDY_CLAUSE_EXCLUSION = (
+    STUDENT_EXCLUSION + r"|\b(?:not eligible|not accepted|only graduates|"
+    r"must have graduated|completed (?:bsc|bachelor'?s?|degree)|"
+    r"mentor|supervise|teach|manage a team of)\b"
+)
+
+
+def explicit_computing_student_role(job: JobPosting) -> bool:
+    """Match applicant study requirements, not tasks, team names or skill mentions."""
+    if description_problem(job.description, job.requirements):
+        return False
+    description = clean_job_text(job.description)
+    requirements = clean_job_text(job.requirements)
+    heading = re.search(r"^\s*" + QUALIFICATION_HEADING, description, re.I | re.M)
+    if heading:
+        requirements += "\n" + description[heading.start():]
+    # Employers also state who the role is for immediately above requirements.
+    # Only bring in sentences that explicitly introduce applicant targeting.
+    requirements += "\n" + "\n".join(
+        line for line in description.splitlines()
+        if re.match(r"^(?:(?:the|this) (?:position|role) is |we (?:are looking|seek)(?: for)? )"
+                    r"[^.]{0,60}\bstudents?\b", line, re.I)
+    )
+    if not requirements.strip():
+        return False
+    student_title = bool(re.search(_STUDENT_TITLE, _normalize(job.title)))
+    for clause in re.split(r"[\n;]|\.(?:\s+|$)", _normalize(requirements)):
+        if not re.search(_COMPUTING_FIELD, clause) or re.search(_STUDY_CLAUSE_EXCLUSION, clause):
+            continue
+        if (re.search(_CANDIDATE_STUDY, clause)
+                or (re.search(_STUDENT_TITLE, clause) and re.search(
+                    r"^[-• ]*(?:a |an |current )?(?:software engineering|computer science) students?\b",
+                    clause))
+                or (student_title and re.search(
+                    r"^[-• ]*(?:field of study|students? from|major)\s*:", clause))):
+            return True
+    return False
+
+
 def candidate_is_studying(resume: ResumeProfile) -> bool:
     candidate = _normalize(resume.education + '\n' + resume.summary)
     years = [int(year) for year in re.findall(r'\b20\d{2}\b', _normalize(resume.education))]
@@ -228,7 +274,7 @@ def assess_student_eligibility(resume: ResumeProfile, job: JobPosting) -> tuple[
     text = _normalize(clean_job_text(job.description) + '\n' + clean_job_text(job.requirements))
     title = _normalize(job.title)
     # Student references in company boilerplate are not candidate evidence.
-    student_evidence = student_acceptance_evidence(text)
+    student_evidence = student_acceptance_evidence(text) or explicit_computing_student_role(job)
     student_role = student_evidence or bool(re.search(r'\b(?:student|intern|internship|internships|working student)\b', title))
     conflicts, doubts = [], []
     today = datetime.now(ZoneInfo('Asia/Jerusalem')).date()
