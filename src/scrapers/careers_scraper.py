@@ -25,7 +25,8 @@ from src.scrapers.paused_sources import scan_public_feed, supported as supports_
 from src.scrapers.fives import scan_jobs as scan_fives_jobs, supported as supports_fives
 from src.scrapers.workday_details import workday_urls, legacy_workday_url, fetch_workday_detail, workday_location
 from src.scrapers.failure_diagnostics import source_failure
-from src.scrapers.workday_http import read_json_response, workday_retry_seconds
+from src.scrapers.workday_http import (WORKDAY_RATE_LIMIT_DEFAULT_SECONDS, read_json_response,
+                                      workday_retry_after_seconds)
 from src.scrapers.workday_search import israel_facet, explicitly_israel, contradicts_israel_filter, search_payload
 
 WORKDAY_SEARCH_TERMS = (
@@ -328,7 +329,9 @@ class CareersScraper:
         def diagnostic(error, stage):
             result = source_failure(error, stage)
             if isinstance(error, HTTPError) and error.code == 429:
-                result['workday_retry_seconds'] = workday_retry_seconds(error)
+                hint = workday_retry_after_seconds(error)
+                result['workday_retry_seconds'] = hint or WORKDAY_RATE_LIMIT_DEFAULT_SECONDS
+                result['workday_retry_hint'] = hint is not None
             return result
 
         try:

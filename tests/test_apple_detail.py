@@ -209,3 +209,59 @@ def test_enrich_job_throwing_warning_handler_preserves_outcome(primary):
     finally:
         logger.removeHandler(handler)
         logger.setLevel(previous_level)
+
+
+@pytest.mark.parametrize('case', ['matching', 'wrong-role', 'wrong-title', 'wrong-path',
+                                   'other-host', 'duplicate', 'missing-minimum', 'extra-code',
+                                   'loading', 'mixed-identity', 'oversized'])
+def test_apple_bootstrap_verifies_the_public_route_without_rendering_or_execute(case):
+    import ast
+    import shutil
+    import subprocess
+
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node unavailable for the standalone browser predicate check')
+    source = ast.parse(Path('src/scrapers/apple.py').read_text())
+    predicate = next(node.args[0].value for node in ast.walk(source)
+                     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                     and node.func.attr == 'wait_for_function')
+    identity = '200676939-0865'
+    posting = {'jobNumber': identity, 'postingTitle': TITLE,
+               'description': 'Develop low-level software.',
+               'minimumQualifications': 'Minimum Qualifications\nCurrently pursuing a degree.',
+               'preferredQualifications': 'C++ skills are an advantage.'}
+    route = {'requestUrl': URL, 'jobsData': posting}
+    state = {'loaderData': {'root': {'locale': 'en-il'}, 'jobDetails': route},
+             'errors': None, 'actionData': None}
+    if case == 'wrong-role':
+        posting['jobNumber'] = '200676939-1451'
+    elif case == 'wrong-title':
+        posting['postingTitle'] = 'Different role'
+    elif case == 'wrong-path':
+        route['requestUrl'] = URL.replace('software-engineering-student', 'other')
+    elif case == 'other-host':
+        route['requestUrl'] = URL.replace('jobs.apple.com', 'example.test')
+    elif case == 'missing-minimum':
+        del posting['minimumQualifications']
+    elif case == 'loading':
+        posting['minimumQualifications'] = 'Loading qualifications…'
+    elif case == 'mixed-identity':
+        posting['preferredQualifications'] = 'Should apply to role 200676939-1451.'
+    elif case == 'oversized':
+        posting['preferredQualifications'] = 'Excessive text ' * 40000
+    script = 'window.__staticRouterHydrationData = JSON.parse(' + json.dumps(json.dumps(state)) + ');'
+    if case == 'extra-code':
+        script += 'throw new Error("untrusted");'
+    scripts = [{'textContent': script}] * (2 if case == 'duplicate' else 1)
+    runtime = """
+const { url, scripts, invalid, title, identity } = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+global.document = {scripts, URL: url, querySelectorAll: () => []};
+const result = (PREDICATE)({title, identity});
+if (invalid ? result !== false : !result?.requirements.includes('Currently pursuing a degree.')) {
+    throw new Error('Unexpected bootstrap validation result');
+}
+""".replace('PREDICATE', predicate)
+    subprocess.run([node, '-e', runtime], check=True, timeout=10, text=True,
+                   input=json.dumps(dict(url=URL, scripts=scripts, title=TITLE,
+                                         identity=identity, invalid=case != 'matching')))

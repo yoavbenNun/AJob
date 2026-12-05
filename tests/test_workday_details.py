@@ -159,3 +159,15 @@ def test_workday_listing_badges_cannot_replace_previous_valid_description(tmp_pa
     saved = repository.get_by_id(saved_id)
     assert (saved.description, saved.requirements, saved.status) == (
         original.description, original.requirements, 'applied')
+
+
+@pytest.mark.parametrize('value,expected', [('Part time', 'Time type: Part time'),
+                                            ('Full time', 'Time type: Full time'),
+                                            ('other', None), (None, None)])
+def test_verified_workday_detail_preserves_only_recognized_time_types(monkeypatch, value, expected):
+    mock_detail(monkeypatch, timeType=value)
+    detail = fetch_workday_detail(SOURCE, URL, 'Software Student')
+    if expected:
+        assert detail.description.splitlines()[1] == expected
+    else:
+        assert 'Time type:' not in detail.description

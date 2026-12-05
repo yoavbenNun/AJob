@@ -15,24 +15,29 @@ WORKDAY_RATE_LIMIT_DEFAULT_SECONDS = 30 * 60
 WORKDAY_RATE_LIMIT_MAX_SECONDS = 7 * 24 * 60 * 60
 
 
-def workday_retry_seconds(error, now=None):
-    """Project a 429 Retry-After to a bounded delay; never retain raw headers."""
+def workday_retry_after_seconds(error, now=None):
+    """Return a bounded numeric Retry-After, or None if no usable hint exists."""
     headers = error.headers
     raw = headers.get('Retry-After', '') if headers is not None else ''
     raw = raw.strip() if isinstance(raw, str) else ''
     if not raw or len(raw) > 120:
-        return WORKDAY_RATE_LIMIT_DEFAULT_SECONDS
+        return None
     if raw.isascii() and raw.isdigit():
         seconds = int(raw)
     else:
         try:
             target = parsedate_to_datetime(raw)
             if target.tzinfo is None:
-                return WORKDAY_RATE_LIMIT_DEFAULT_SECONDS
+                return None
             seconds = ceil((target - (now or datetime.now(timezone.utc))).total_seconds())
         except (ValueError, TypeError, OverflowError):
-            return WORKDAY_RATE_LIMIT_DEFAULT_SECONDS
+            return None
     return min(WORKDAY_RATE_LIMIT_MAX_SECONDS, max(60, seconds))
+
+
+def workday_retry_seconds(error, now=None):
+    """Project a 429 Retry-After to a bounded delay; never retain raw headers."""
+    return workday_retry_after_seconds(error, now) or WORKDAY_RATE_LIMIT_DEFAULT_SECONDS
 
 
 class WorkdayResponseError(ValueError):

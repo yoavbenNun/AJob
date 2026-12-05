@@ -140,6 +140,7 @@ never through committed files or command history.
 | `SMTP_FROM`, `SMTP_TO` | Sender and recipient, e.g. `sender@example.test`, `recipient@example.test` |
 | `SMTP_USE_TLS` | Defaults to `true`; disabling it is restricted to loopback development servers |
 | `CANDIDATE_PROFILE_JSON` | Optional reduced profile for cloud matching; keep it private |
+| `AJOB_STRICT_STUDENT_FEED` | Set to `1` for verified part-time computing student recommendations only; leave unset for legacy availability behavior. Set as a GitHub Actions repository variable for scheduled mail and as an environment variable for the dashboard. A cloud dashboard also needs the reduced profile; missing profile or hours do not qualify as a verified match. Discoveries remain available separately. |
 
 PostgreSQL connections should use `sslmode=verify-full` and a trusted provider CA.
 The dashboard database account needs only SELECT and UPDATE(status) on job postings;

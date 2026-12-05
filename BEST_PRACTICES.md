@@ -15,8 +15,9 @@
   source-specific alternative; unrelated path separators cannot change a
   mandatory postgraduate requirement.
 
-- A low technical match score is not an eligibility decision. Keep reviewable
-  roles visible while preserving explicit disqualifications and status filters.
+- A low technical match score is not an eligibility decision. A mandatory
+  previous-employment requirement excludes a posting from the student feed,
+  even if a profile is unavailable to the dashboard; retain all discoveries.
 
 - Google search context travels in detail URLs. Union bounded discovery
   searches by the numeric posting ID and reuse stored URL aliases without
@@ -42,6 +43,10 @@
   ambiguous snapshots instead of truncating them and treating them as verified.
 - A listing snippet is not verified detail. Carry enrichment validity through
   the worker event and SQL upsert; do not infer it from nonempty text.
+- Apple serves verified posting fields in an exact route bootstrap even before
+  rendering the body. Decode as JSON without executing it; bind the public URL,
+  locale, heading, role number and populated required sections. Keep DOM validation
+  as a fallback, and never count a generic loading shell as coverage.
 - Apple timeout diagnostics must identify the posting and phase without logging
   URLs or exception messages. A content-verification timeout establishes no
   specific failed DOM invariant; do not infer closure or relax validation from it.
@@ -647,4 +652,6 @@ reusable lesson appears.
   current scan, including detail requests for already discovered candidates.
   Keep those candidates unverified and coverage incomplete. Persist only a
   bounded retry time, use a 30-minute fallback without a usable Retry-After,
-  and let healthy companies proceed while the affected company cools down.
+  and lengthen consecutive no-hint cooldowns to two and then six hours.
+  A deferred wake is not a new probe; a usable Retry-After takes precedence.
+  Let healthy companies proceed and never count a deferred source as covered.

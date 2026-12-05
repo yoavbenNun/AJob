@@ -344,3 +344,50 @@ def test_workday_cooldown_preserves_healthy_sources_and_survives_wakes(environme
         clock.advance(hours=1)
         wake()
         assert calls[-1] == ['Limited']
+
+
+def test_repeated_workday_no_hint_reduces_probes_without_blocking_other_sources(environment):
+    repo, clock = environment
+    companies = COMPANIES + [Company('Limited', 'https://limited.wd1.myworkdayjobs.com/en-US/Jobs')]
+    calls = []
+
+    def scanner(remaining, store, run, slot, **options):
+        names = [company.name for company in remaining]
+        calls.append(names)
+        for name in names:
+            limited = name == 'Limited'
+            metrics = {'status': 'failed' if limited else 'full'}
+            if limited:
+                metrics['failure_details'] = {'http_status': 429, 'workday_retry_seconds': 1800,
+                                              'workday_retry_hint': False}
+            store.record_metrics(run, name, metrics)
+        return DurableSummary(status='partial' if 'Limited' in names else 'full',
+                              failures=int('Limited' in names))
+
+    def wake():
+        scheduled_tick(companies, repo, SETTINGS, clock=clock, scanner=scanner,
+                       sender=lambda *_: None)
+
+    def assert_cooldown(hours):
+        store = WindowStore(repo, clock)
+        try:
+            assert store.workday_cooldowns() == {'Limited': clock() + timedelta(hours=hours)}
+        finally:
+            store.close()
+
+    wake()  # 08:17, both companies
+    assert_cooldown(.5)
+    clock.advance(minutes=30)
+    wake()  # 08:47, only Limited; already-completed source is never repeated
+    assert_cooldown(2)
+    clock.advance(hours=2, minutes=30)
+    wake()  # 11:17, third actual 429
+    assert_cooldown(6)
+    clock.advance(hours=5)
+    wake()  # 16:17, Limited is cooling, but Synthetic still scans
+    assert calls == [['Synthetic', 'Limited'], ['Limited'], ['Synthetic', 'Limited'], ['Synthetic']]
+    store = WindowStore(repo, clock)
+    try:
+        assert store.workday_cooldowns() == {'Limited': clock() + timedelta(hours=1)}
+    finally:
+        store.close()

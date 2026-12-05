@@ -73,3 +73,35 @@ def test_low_score_potential_roles_respect_location_and_status(tmp_path, monkeyp
     assert [asdict(repo.get_by_id(job.id)) for job in jobs] == before
     assert [dict(row) for row in store.execute('SELECT * FROM notification_outbox')] == outbox_before
     store.close()
+
+
+def test_strict_student_dashboard_hides_unverified_matches_but_preserves_discoveries(tmp_path, monkeypatch):
+    monkeypatch.delenv('DATABASE_URL', raising=False)
+    monkeypatch.setenv('AJOB_STRICT_STUDENT_FEED', '1')
+    resume = tmp_path / 'candidate.txt'
+    resume.write_text('Candidate\nEDUCATION\nB.Sc. Software Engineering (in progress)\n', encoding='utf-8')
+    monkeypatch.setattr('src.web.app.get_active_resume', lambda _: resume)
+    repo = JobRepository(tmp_path / 'jobs.db')
+    repo.initialize()
+    degree = 'Currently pursuing a bachelor degree in software engineering.'
+    postings = [
+        JobPosting('Verified Student Role', 'Example', 'Haifa, Israel', 'https://example.test/verified',
+                   description='Time type: Part Time\nDevelop software.', requirements=degree),
+        JobPosting('Unknown Hours Role', 'Example', 'Haifa, Israel', 'https://example.test/unknown',
+                   description='Student role. Develop software.', requirements=degree),
+        JobPosting('Experience Required Role', 'Example', 'Haifa, Israel', 'https://example.test/work',
+                   description='Time type: Part Time\nDevelop software.',
+                   requirements=degree + '\n2 years of experience in software development.'),
+    ]
+    for posting in postings:
+        repo.save(posting)
+    client = TestClient(create_app(tmp_path / 'jobs.db', resume_directory=tmp_path,
+                                  outreach_database_path=tmp_path / 'outreach.db',
+                                  application_database_path=tmp_path / 'application.db',
+                                  personal_notes_database_path=tmp_path / 'notes.db',
+                                  notification_recipient_updater=None), base_url='http://127.0.0.1')
+    main = client.get('/')
+    assert main.status_code == 200 and 'Verified Student Role' in main.text
+    assert 'Unknown Hours Role' not in main.text and 'Experience Required Role' not in main.text
+    all_jobs = client.get('/?relevance=all')
+    assert all_jobs.status_code == 200 and all(post.title in all_jobs.text for post in postings)
