@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from src.models import JobPosting
-from src.matching.eligibility import student_acceptance_evidence
+from src.matching.eligibility import explicit_computing_student_role, student_acceptance_evidence
 
 
 SOFTWARE_TERMS = (
@@ -88,7 +88,9 @@ class FilterDecision:
 
 def classify_job(job: JobPosting) -> FilterDecision:
     """Classify a role using title plus enriched detail-page evidence."""
-    potential = prefilter_job(job)
+    potential = _software_prefilter_job(job)
+    if not _senior_title(_normalize(job.title), job) and explicit_computing_student_role(job):
+        return FilterDecision(True, "job explicitly accepts computing students")
     if not potential.relevant:
         return potential
 
@@ -224,7 +226,24 @@ def classify_job(job: JobPosting) -> FilterDecision:
 
 
 def prefilter_job(job: JobPosting) -> FilterDecision:
-    """Identify detail pages worth opening without claiming final relevance."""
+    """Inspect explicit student roles before deciding on degree fit."""
+    title = _normalize(job.title)
+    if not _senior_title(title, job) and (
+        re.search(r"\b(?:student|intern|internship|סטודנט(?:ית|ים|יות)?)\b", title)
+        or explicit_computing_student_role(job)
+    ):
+        return FilterDecision(True, "student role merits checking study requirements")
+    return _software_prefilter_job(job)
+
+
+def _senior_title(title: str, job: JobPosting) -> bool:
+    return bool(any(_contains_phrase(title, term) for term in SENIOR_TERMS)
+                or re.search(r"\b(?:iii|iv)\b", title)
+                or (re.search(r"\bii\b", title) and not needs_google_early_evidence(job)))
+
+
+def _software_prefilter_job(job: JobPosting) -> FilterDecision:
+    """Preserve the normal early-career software path when degree fit is unknown."""
     title = _normalize(job.title)
     if any(_contains_phrase(title, term) for term in NON_ENGINEERING_ROLE_TERMS):
         return FilterDecision(False, "title describes a non-engineering role")
@@ -243,9 +262,7 @@ def prefilter_job(job: JobPosting) -> FilterDecision:
         _contains_phrase(title, term) for term in EARLY_CAREER_TERMS
     ):
         return FilterDecision(False, "title is not software-oriented")
-    if (any(_contains_phrase(title, term) for term in SENIOR_TERMS)
-            or re.search(r"\b(?:iii|iv)\b", title)
-            or (re.search(r"\bii\b", title) and not needs_google_early_evidence(job))):
+    if _senior_title(title, job):
         return FilterDecision(False, "title contains a senior-level marker")
     return FilterDecision(True, "software-oriented candidate")
 

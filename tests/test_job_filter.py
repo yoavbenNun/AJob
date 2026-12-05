@@ -226,11 +226,11 @@ def test_mentioning_interns_does_not_make_experienced_role_early_career() -> Non
     assert classify_job(job).relevant is False
 
 
-def test_degree_alternatives_do_not_establish_software_responsibilities() -> None:
+def test_explicit_software_engineering_students_qualify_without_coding_duties() -> None:
     job = make_job("Engineering Student")
     job.description = "Design circuits. Minimum Qualifications: Software development coursework."
     job.requirements = "Student in Electrical Engineering or Software Engineering."
-    assert classify_job(job).relevant is False
+    assert classify_job(job).reason == "job explicitly accepts computing students"
 
 
 def test_pursuing_company_goals_is_not_candidate_education() -> None:

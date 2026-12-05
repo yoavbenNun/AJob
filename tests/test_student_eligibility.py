@@ -184,3 +184,47 @@ def test_remaining_studies_leap_year_boundary():
     from src.matching.eligibility import _remaining_studies
     resume = replace(STUDENT, education='Expected graduation 2029-02-28')
     assert _remaining_studies('at least 1 year until graduation', resume, date(2028, 2, 29)) is None
+
+
+def test_student_cloud_operations_without_coding_goes_to_email(monkeypatch):
+    from types import SimpleNamespace
+    from src.filtering.job_filter import classify_job, prefilter_job
+    from src.main import _cloud_recommendations
+    from src.notifications.email_notifier import compose_scan_summary
+    from src.resume.safe_profile import build_safe_profile
+
+    job = posting("Cloud Operations Analyst - Student")
+    assert prefilter_job(job).relevant  # No description at discovery.
+    job.description = (
+        "Handle support tickets and monitor cloud services. No programming duties.\n"
+        "This position is suited for students who are studying Computer Science or Engineering.\n"
+        "Qualifications\nAvailable for 2 days per week."
+    )
+    assert classify_job(job).reason == "job explicitly accepts computing students"
+    monkeypatch.setenv('CANDIDATE_PROFILE_JSON', build_safe_profile(STUDENT).to_json())
+    summary = SimpleNamespace(new_jobs=[job], companies_scanned=1, jobs_found=1,
+                              jobs_saved=1, failures=0)
+    recommendations = _cloud_recommendations(summary)
+    assert len(recommendations) == 1
+    assert recommendations[0].eligibility_status == 'student_eligible'
+    settings = SimpleNamespace(sender='agent@example.test', recipient='candidate@example.test')
+    assert job.title in compose_scan_summary(settings, summary, recommendations).get_content()
+
+
+@pytest.mark.parametrize('title,requirements,description,expected', [
+    ('QA Analyst Student', 'Currently studying for a BSc in Software Engineering.', 'Perform manual tests.', True),
+    ('Security Operations Intern', 'Student in Computer Science or Software Engineering.', 'Triage alerts.', True),
+    ('Support Specialist', 'Currently enrolled in a Software Engineering degree.', 'Handle requests.', True),
+    ('סטודנט תמיכה', 'סטודנט להנדסת תוכנה', 'תמיכה בצוות', True),
+    ('QA Analyst Student', 'Mentor students in Computer Science.', 'Perform manual tests.', False),
+    ('QA Analyst Student', 'Computer Science coursework is an advantage.', 'Perform manual tests.', False),
+    ('Finance Analyst Intern', 'Student in accounting.', 'Prepare financial reports.', False),
+    ('Operations Intern', 'Completed BSc in Computer Science required.', 'Operate equipment.', False),
+    ('Helpdesk Student', 'Students in Computer Science are not eligible.', 'Handle requests.', False),
+    ('Senior Support Analyst', 'Currently enrolled in a Software Engineering degree.', 'Handle requests.', False),
+    ('QA Analyst Student', '', 'Our employees mentor students studying Software Engineering.', False),
+])
+def test_non_coding_degree_route_checks_applicant_requirements(title, requirements, description, expected):
+    from src.filtering.job_filter import classify_job
+
+    assert classify_job(posting(title, requirements, description)).relevant is expected
