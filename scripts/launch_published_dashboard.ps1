@@ -40,13 +40,21 @@ function Show-LauncherError([string]$Message) {
     }
 }
 
-function Get-DashboardListeners {
-    # Some Windows sockets report raw state 0 while serving HTTP. Include it
-    # only as a candidate; process ownership and HTTP readiness remain mandatory.
-    # Include wildcard listeners: 0.0.0.0 can also prevent a loopback bind.
-    @(Get-NetTCPConnection -LocalPort 8001 -ErrorAction SilentlyContinue |
-        Where-Object { $_.OwningProcess -gt 0 -and $_.CimInstanceProperties['State'].Value -in @(0, 2) } |
-        Group-Object OwningProcess | ForEach-Object { $_.Group[0] })
+function Get-DashboardListeners([switch]$WaitForFirst) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    for ($attempt = 0; $attempt -lt 7; $attempt++) {
+        # Raw state 0 can identify a candidate on Windows. The caller still
+        # verifies the actual process and HTTP readiness before using it.
+        $listeners = @(Get-NetTCPConnection -LocalPort 8001 -ErrorAction SilentlyContinue |
+            Where-Object { $_.OwningProcess -gt 0 -and $_.CimInstanceProperties['State'].Value -in @(0, 2) } |
+            Group-Object OwningProcess | ForEach-Object { $_.Group[0] })
+        # Retry only an empty observation. Multiple or foreign candidates must
+        # reach ownership checks immediately, not be retried away.
+        if ($listeners.Count -or -not $WaitForFirst -or $attempt -eq 6 -or $clock.ElapsedMilliseconds -ge 4500) {
+            return $listeners
+        }
+        Start-Sleep -Milliseconds 500
+    }
 }
 
 function Get-PublishedCode([string]$Path) {
@@ -221,10 +229,10 @@ function Test-DashboardReady {
 }
 
 if (-not (Test-DashboardReady)) {
-    if ($ReuseRunning -and (Get-DashboardListeners).Count -gt 0) {
+    $existingListeners = @(Get-DashboardListeners -WaitForFirst:($ReplacePublishedOnly -or $ReuseRunning))
+    if ($ReuseRunning -and $existingListeners.Count -gt 0) {
         throw 'An existing server is in use or unavailable; no process was stopped.'
     }
-    $existingListeners = @(Get-DashboardListeners)
     if ($existingListeners.Count -gt 0) {
         if ($existingListeners.Count -ne 1 -or -not (Get-AJobProcess ([int]$existingListeners[0].OwningProcess))) {
             Show-LauncherError "Port 8001 belongs to a different application. AJob did not stop it. Close that application or free port 8001, then open AJob again."

@@ -172,12 +172,21 @@ function Save-RuntimeVersion([string]$Path, $Version) {
     finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary } }
 }
 
-function Get-RuntimeListeners {
-    # Raw state 0 has been observed on a serving Windows socket. These are only
-    # candidates: ownership and HTTP identity must still be established.
-    @(Get-NetTCPConnection -LocalPort 8001 -ErrorAction SilentlyContinue |
-        Where-Object { $_.OwningProcess -gt 0 -and $_.CimInstanceProperties['State'].Value -in @(0, 2) } |
-        Group-Object OwningProcess | ForEach-Object { $_.Group[0] })
+function Get-RuntimeListeners([switch]$WaitForFirst) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    for ($attempt = 0; $attempt -lt 7; $attempt++) {
+        # Raw state 0 can identify a candidate on Windows. The caller still
+        # verifies the actual process and HTTP readiness before using it.
+        $listeners = @(Get-NetTCPConnection -LocalPort 8001 -ErrorAction SilentlyContinue |
+            Where-Object { $_.OwningProcess -gt 0 -and $_.CimInstanceProperties['State'].Value -in @(0, 2) } |
+            Group-Object OwningProcess | ForEach-Object { $_.Group[0] })
+        # Retry only an empty observation. Multiple or foreign candidates must
+        # reach ownership checks immediately, not be retried away.
+        if ($listeners.Count -or -not $WaitForFirst -or $attempt -eq 6 -or $clock.ElapsedMilliseconds -ge 4500) {
+            return $listeners
+        }
+        Start-Sleep -Milliseconds 500
+    }
 }
 
 function Start-Runtime([string]$Launcher, [string]$Root, [string]$Code, [string]$Python, [switch]$Reuse, [switch]$PublishedOnly) {
@@ -191,7 +200,7 @@ function Start-Runtime([string]$Launcher, [string]$Root, [string]$Code, [string]
     # Independently verify every launch, including reuse.
     # A concurrent legacy launcher can release the child with exit 0 without
     # starting our code. Never publish based on that exit status alone.
-    $listeners = @(Get-RuntimeListeners)
+    $listeners = @(Get-RuntimeListeners -WaitForFirst)
     if ($listeners.Count -ne 1) { throw 'Selected runtime has no unique listener.' }
     $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($listeners[0].OwningProcess)" -ErrorAction Stop
     $signature = '(?i)(?:^|\s)-m\s+uvicorn\s+src\.web\.app:app(?:\s|$)'

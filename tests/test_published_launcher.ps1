@@ -150,4 +150,5 @@ Assert (($result -join "`n") -like '*did not become ready*') 'Dead child must re
 Write-Output "PASS: $script:assertions assertions; raw TCP states, listener deduplication, ownership, reuse, readiness and safe termination."
 # The expected failed child leaves LASTEXITCODE=1. Report this test script's
 # successful assertions explicitly to callers such as the Actions shell wrapper.
+& (Join-Path $PSScriptRoot 'test_runtime_listener_retry.ps1')
 exit 0
