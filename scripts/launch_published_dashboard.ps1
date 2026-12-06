@@ -3,6 +3,7 @@ param(
     [switch]$NoBrowser,
     [switch]$NonInteractive,
     [string]$RuntimeCodeRoot = "",
+    [string]$RuntimePython = "",
     [string]$DataRoot = "",
     [switch]$ReuseRunning,
     [switch]$ReplacePublishedOnly
@@ -20,7 +21,8 @@ $localSettingsPath = Join-Path $projectRoot "config\local_settings.txt"
 if (-not $ResumeDirectory -and (Test-Path -LiteralPath $localSettingsPath)) {
     $ResumeDirectory = (Get-Content -LiteralPath $localSettingsPath -Raw -Encoding UTF8).Trim()
 }
-$pythonPath = Join-Path $projectRoot ".venv\Scripts\python.exe"
+$legacyPython = Join-Path $projectRoot ".venv\Scripts\python.exe"
+$pythonPath = $legacyPython
 $databaseCredentialPath = Join-Path $projectRoot "config\database_url.cred"
 $dashboardUrl = "http://127.0.0.1:8001/"
 $healthUrl = "http://127.0.0.1:8001/health"
@@ -47,47 +49,76 @@ function Get-DashboardListeners {
         Group-Object OwningProcess | ForEach-Object { $_.Group[0] })
 }
 
-function Get-AJobProcess([int]$ProcessId) {
+function Get-PublishedCode([string]$Path) {
+    if ($Path -ieq (Join-Path $runtimeRoot 'code')) { return $true }
+    if (-not $Path.StartsWith($releasePrefix, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    # Older published pointers may use the shared legacy venv. Accept a direct
+    # child only; a subtree or sibling is not a published release.
+    return ($Path.Substring($releasePrefix.Length) -match '^[a-zA-Z0-9_-]+$')
+}
+
+function Get-ReleasePython([string]$Path) {
+    if ($Path.StartsWith($releasePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        $releaseSha = $Path.Substring($releasePrefix.Length)
+        if ($releaseSha -cmatch '^[a-f0-9]{40}$') {
+            return (Join-Path $runtimeRoot "environments\$releaseSha\Scripts\python.exe")
+        }
+    }
+}
+
+function Test-ProcessInterpreter($Process, [string[]]$Allowed, [string]$CommandSignature) {
+    if ($Process.ExecutablePath -iin $Allowed) { return $true }
+    # Windows venv redirectors spawn a base-interpreter child; the matching
+    # app/host/port arguments on the parent's command line also bind the pair.
+    $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($Process.ParentProcessId)" -ErrorAction SilentlyContinue
+    return ($parent -and $parent.ExecutablePath -iin $Allowed -and
+        $parent.CommandLine -match $CommandSignature -and
+        ($parent.CommandLine -replace '^\s*(?:"[^"]+"|\S+)\s*', '') -ieq
+        ($Process.CommandLine -replace '^\s*(?:"[^"]+"|\S+)\s*', '') -and
+        $parent.CreationDate -le $Process.CreationDate)
+}
+
+function Get-AJobProcess([int]$ProcessId, [switch]$SelectedOnly) {
     $process = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction SilentlyContinue
     if (-not $process) { return $null }
     $signature = '(?i)(?:^|\s)-m\s+uvicorn\s+src\.web\.app:app(?:\s|$)'
     if ($process.CommandLine -notmatch $signature -or
         $process.CommandLine -notmatch '(?:^|\s)--host\s+127\.0\.0\.1(?:\s|$)' -or
         $process.CommandLine -notmatch '(?:^|\s)--port\s+8001(?:\s|$)') { return $null }
-    $interpreterVerified = $process.ExecutablePath -ieq $pythonPath
-    $launcherProcessId = $process.ParentProcessId
-    # Windows venv python.exe delegates to a base-interpreter child. Require
-    # the project-specific venv parent and the same server command, not a PID file.
-    if (-not $interpreterVerified) {
-        $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($process.ParentProcessId)" -ErrorAction SilentlyContinue
-        if ($parent -and $parent.ExecutablePath -ieq $pythonPath -and
-            $parent.CommandLine -match $signature -and
-            $parent.CreationDate -le $process.CreationDate) {
-            $interpreterVerified = $true
-            $launcherProcessId = $parent.ParentProcessId
-        }
-    }
-    if (-not $interpreterVerified) { return $null }
     if ($process.CommandLine -match '(?:^|\s)--app-dir\s+(?:"([^"]+)"|(\S+))') {
         $appDirectory = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
-        if ([IO.Path]::GetFullPath($appDirectory).TrimEnd('\') -iin @($projectRoot.TrimEnd('\'), (Join-Path $runtimeRoot "code").TrimEnd('\')) -or [IO.Path]::GetFullPath($appDirectory).StartsWith($releasePrefix, [StringComparison]::OrdinalIgnoreCase)) {
-            return $process
-        }
+        $appDirectory = [IO.Path]::GetFullPath($appDirectory).TrimEnd('\')
+        if ($appDirectory -ine $projectRoot.TrimEnd('\') -and -not (Get-PublishedCode $appDirectory)) { return $null }
+        if ($SelectedOnly -and $appDirectory -ine $appRoot) { return $null }
+        $historicalPython = if ($legacyPython) { $legacyPython } else { $pythonPath }
+        $allowed = @($historicalPython)
+        $releasePython = Get-ReleasePython $appDirectory
+        if ($releasePython) { $allowed += $releasePython }
+        if ($SelectedOnly) { $allowed = @($pythonPath) }
+        if (Test-ProcessInterpreter $process $allowed $signature) { return $process }
         return $null
     }
+    if ($SelectedOnly) { return $null }
     # Recognize the exact project-root command used by the previous launcher.
+    $legacyOwnerPython = if ($legacyPython) { $legacyPython } else { $pythonPath }
+    if (-not (Test-ProcessInterpreter $process @($legacyOwnerPython) $signature)) { return $null }
+    $launcherProcessId = $process.ParentProcessId
+    if ($process.ExecutablePath -ine $legacyOwnerPython) {
+        $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$launcherProcessId" -ErrorAction SilentlyContinue
+        if (-not $parent) { return $null }
+        $launcherProcessId = $parent.ParentProcessId
+    }
     $legacyLauncher = Get-CimInstance Win32_Process -Filter "ProcessId=$launcherProcessId" -ErrorAction SilentlyContinue
     $rootCommand = "Set-Location -LiteralPath '" + $projectRoot.Replace("'", "''") + "'"
     if ($legacyLauncher -and $legacyLauncher.CommandLine.Contains($rootCommand) -and
-        $legacyLauncher.CommandLine.Contains($pythonPath)) { return $process }
+        $legacyLauncher.CommandLine.Contains($legacyOwnerPython)) { return $process }
     return $null
 }
 
 function Test-PublishedProcess($Process) {
     if (-not $Process -or $Process.CommandLine -notmatch '(?:^|\s)--app-dir\s+(?:"([^"]+)"|(\S+))') { return $false }
     $path = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
-    $path = [IO.Path]::GetFullPath($path).TrimEnd('\')
-    return $path -ieq (Join-Path $runtimeRoot 'code') -or $path.StartsWith($releasePrefix, [StringComparison]::OrdinalIgnoreCase)
+    return (Get-PublishedCode ([IO.Path]::GetFullPath($path).TrimEnd('\')))
 }
 
 function Stop-OwnedDashboard($Listener, [switch]$PublishedOnly) {
@@ -106,6 +137,14 @@ function Stop-OwnedDashboard($Listener, [switch]$PublishedOnly) {
     while ((Get-DashboardListeners).Count -gt 0 -and [DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 200
     }
+}
+
+if ($RuntimePython) {
+    $releasePython = Get-ReleasePython $appRoot
+    if ($RuntimePython -ine $legacyPython -and (-not $releasePython -or $RuntimePython -ine $releasePython)) {
+        throw 'Untrusted runtime interpreter.'
+    }
+    $pythonPath = $RuntimePython
 }
 
 try {
@@ -130,7 +169,8 @@ function Test-DashboardReady {
             return $false
         }
         # A healthy development server is still the wrong published runtime.
-        $owner = Get-AJobProcess ([int]$listeners[0].OwningProcess)
+        $owner = Get-AJobProcess ([int]$listeners[0].OwningProcess) -SelectedOnly:(-not $ReuseRunning)
+        if (-not $owner) { return $false }
         if ($owner.CommandLine -notmatch '(?:^|\s)--app-dir\s+(?:"([^"]+)"|(\S+))') { return $false }
         $runningRoot = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
         if (-not $ReuseRunning -and [IO.Path]::GetFullPath($runningRoot).TrimEnd('\') -ine $appRoot.TrimEnd('\')) { return $false }

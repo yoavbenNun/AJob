@@ -40,45 +40,58 @@ function Invoke-RuntimeCommand([string]$File, [string[]]$Arguments, [int]$Second
     finally { $process.Dispose() }
 }
 
+function Get-PublicRuntimeApi([string]$Path) {
+    if ($Path -notmatch '^git/ref/heads/main$|^actions/workflows/(ci|security)\.yml/runs\?branch=main&event=push&head_sha=[0-9a-f]{40}&per_page=1$') {
+        throw 'Unexpected GitHub API endpoint.'
+    }
+    $tls = [Net.ServicePointManager]::SecurityProtocol
+    try {
+        # Windows PowerShell/.NET Framework may inherit a legacy TLS default.
+        if ($PSVersionTable.PSEdition -eq 'Desktop') {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        }
+        Invoke-RestMethod -Uri ('https://api.github.com/repos/yoavbenNun/AJob/' + $Path) `
+            -Headers @{ Accept='application/vnd.github+json'; 'X-GitHub-Api-Version'='2022-11-28' } `
+            -UserAgent 'AJob-Windows-Runtime' -TimeoutSec 8 -MaximumRedirection 0 -UseBasicParsing -ErrorAction Stop
+    }
+    finally { [Net.ServicePointManager]::SecurityProtocol = $tls }
+}
+
 function Get-ApprovedRuntimeSha([string]$Current) {
-    $gh = (Get-Command gh -ErrorAction Stop).Source
-    $reference = Invoke-RuntimeCommand $gh @('api', 'repos/yoavbenNun/AJob/git/ref/heads/main')
-    $sha = ($reference | ConvertFrom-Json).object.sha
-    if ($sha -notmatch '^[0-9a-f]{40}$') { throw 'Invalid main SHA.' }
-    if ($sha -eq $Current) { return $null }
+    $sha = (Get-PublicRuntimeApi 'git/ref/heads/main').object.sha
+    if ($sha -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid main SHA.' }
+    if ($sha -ceq $Current) { return $null }
     foreach ($workflow in @('ci.yml', 'security.yml')) {
-        $endpoint = "repos/yoavbenNun/AJob/actions/workflows/$workflow/runs?branch=main&event=push&head_sha=$sha&per_page=1"
-        $response = (Invoke-RuntimeCommand $gh @('api', $endpoint)) | ConvertFrom-Json
+        $endpoint = "actions/workflows/$workflow/runs?branch=main&event=push&head_sha=$sha&per_page=1"
+        $response = Get-PublicRuntimeApi $endpoint
         $runs = @($response.workflow_runs)
-        if ($runs.Count -ne 1 -or $runs[0].head_sha -ne $sha -or
-            $runs[0].head_branch -ne 'main' -or $runs[0].event -ne 'push' -or
-            $runs[0].status -ne 'completed' -or $runs[0].conclusion -ne 'success') {
+        if ($runs.Count -ne 1 -or $runs[0].head_sha -cne $sha -or
+            $runs[0].head_branch -cne 'main' -or $runs[0].event -cne 'push' -or
+            $runs[0].status -cne 'completed' -or $runs[0].conclusion -cne 'success') {
             return $null
         }
     }
     return $sha
 }
 
-function Assert-RuntimeDependencies([string]$Previous, [string]$Candidate) {
-    $names = @('requirements.txt', 'pyproject.toml', 'setup.py', 'setup.cfg', '.python-version', 'uv.lock', 'poetry.lock', 'Pipfile', 'Pipfile.lock')
-    $names += @(Get-ChildItem -LiteralPath $Previous, $Candidate -Filter 'requirements*.txt' -File | Select-Object -ExpandProperty Name)
-    foreach ($name in ($names | Select-Object -Unique)) {
-        $old = Join-Path $Previous $name
-        $new = Join-Path $Candidate $name
-        if ((Test-Path -LiteralPath $old) -ne (Test-Path -LiteralPath $new)) { throw 'Dependencies changed; manual update required.' }
-        if ((Test-Path -LiteralPath $old) -and (Get-FileHash -LiteralPath $old).Hash -ne (Get-FileHash -LiteralPath $new).Hash) {
-            throw 'Dependencies changed; manual update required.'
-        }
-    }
-}
-
-function Prepare-Runtime([string]$Root, [string]$Sha, [string]$Previous) {
+function Prepare-Runtime([string]$Root, [string]$Sha) {
+    if ($Sha -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid release SHA.' }
     $git = (Get-Command git -ErrorAction Stop).Source
     $repo = Join-Path $Root 'repository.git'
     if (-not (Test-Path -LiteralPath $repo)) { [void](Invoke-RuntimeCommand $git @('init', '--bare', $repo)) }
     $candidate = Join-Path (Join-Path $Root 'releases') $Sha
     if (-not (Test-Path -LiteralPath $candidate)) {
-        [void](Invoke-RuntimeCommand $git @('--git-dir', $repo, 'fetch', '--depth=1', 'https://github.com/yoavbenNun/AJob.git', 'main') 45)
+        $savedPrompt = $env:GIT_TERMINAL_PROMPT
+        $savedAskPass = $env:GIT_ASKPASS
+        try {
+            $env:GIT_TERMINAL_PROMPT = '0'
+            $env:GIT_ASKPASS = $null
+            [void](Invoke-RuntimeCommand $git @('-c', 'credential.helper=', '-c', 'core.askPass=', '--git-dir', $repo, 'fetch', '--depth=1', 'https://github.com/yoavbenNun/AJob.git', 'main') 45)
+        }
+        finally {
+            $env:GIT_TERMINAL_PROMPT = $savedPrompt
+            $env:GIT_ASKPASS = $savedAskPass
+        }
         $fetched = Invoke-RuntimeCommand $git @('--git-dir', $repo, 'rev-parse', 'FETCH_HEAD')
         if ($fetched -ne $Sha) { throw 'main changed during preparation; defer update.' }
         [void](Invoke-RuntimeCommand $git @('--git-dir', $repo, 'worktree', 'add', '--detach', $candidate, $Sha) 20)
@@ -86,8 +99,68 @@ function Prepare-Runtime([string]$Root, [string]$Sha, [string]$Previous) {
     $actual = Invoke-RuntimeCommand $git @('-C', $candidate, 'rev-parse', 'HEAD')
     $dirty = Invoke-RuntimeCommand $git @('-C', $candidate, 'status', '--porcelain', '--untracked-files=all')
     if ($actual -ne $Sha -or $dirty) { throw 'Candidate runtime is not clean.' }
-    Assert-RuntimeDependencies $Previous $candidate
     return $candidate
+}
+
+function Get-LegacyRuntimePython([string]$Root) {
+    Join-Path $Root '.venv\Scripts\python.exe'
+}
+
+function Get-ReleaseRuntimePython([string]$Root, [string]$Sha) {
+    if ($Sha -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid release SHA.' }
+    Join-Path $Root ".local-runtime\environments\$Sha\Scripts\python.exe"
+}
+
+function Get-VersionRuntimePython($Version, [string]$Root, [switch]$Previous) {
+    $property = if ($Previous) { 'previous_python' } else { 'python' }
+    $commit = if ($Previous) { $Version.previous_commit } else { $Version.commit }
+    $code = if ($Previous) { $Version.previous_code_root } else { $Version.code_root }
+    $legacy = Get-LegacyRuntimePython $Root
+    if (-not $Version.$property -or $Version.$property -ieq $legacy) { return $legacy }
+    $releasePython = Get-ReleaseRuntimePython $Root $commit
+    $releaseCode = Join-Path $Root ".local-runtime\releases\$commit"
+    if ($Version.$property -ine $releasePython -or $code -ine $releaseCode) { throw 'Invalid interpreter/code pair.' }
+    return $releasePython
+}
+
+function Prepare-RuntimePython([string]$Root, [string]$Sha, [string]$Candidate) {
+    $python = Get-ReleaseRuntimePython $Root $Sha
+    $venv = Split-Path (Split-Path $python -Parent) -Parent
+    $legacy = Get-LegacyRuntimePython $Root
+    $manifest = Join-Path $Candidate 'requirements.txt'
+    if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { throw 'Release dependency manifest is missing.' }
+    # Only ordinary PyPI requirements are supported. No requirement-file options,
+    # alternate indexes, VCS/direct URLs, local wheels or continuations.
+    foreach ($line in (Get-Content -LiteralPath $manifest)) {
+        if ($line -match '^\s*(#|$)') { continue }
+        if ($line -cnotmatch '^\s*[A-Za-z0-9][A-Za-z0-9._-]*(?:\[[A-Za-z0-9._,-]+\])?(?:[<>=!~]+[A-Za-z0-9.*+_-]+(?:,[<>=!~]+[A-Za-z0-9.*+_-]+)*)?\s*$') {
+            throw 'Unsupported release dependency specification.'
+        }
+    }
+    $complete = Join-Path $venv 'ajob-prepared.sha'
+    $manifestHash = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash
+    $receipt = "$Sha $manifestHash"
+    if (Test-Path -LiteralPath $complete -PathType Leaf) {
+        if ((Get-Content -LiteralPath $complete -Raw).Trim() -cne $receipt -or
+            -not (Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Invalid release environment receipt.' }
+        [void](Invoke-RuntimeCommand $python @('-I','-m','pip','--isolated','check') 45)
+        return $python
+    }
+    # Never clear or replace a pre-existing environment (even a failed/partial
+    # install): it may contain user files or be serving an interrupted update.
+    if (Test-Path -LiteralPath $venv) { throw 'Incomplete release environment requires local inspection.' }
+    [void](Invoke-RuntimeCommand $legacy @('-I','-m','venv',$venv) 90)
+    $priorConfig = $env:PIP_CONFIG_FILE
+    try {
+        $env:PIP_CONFIG_FILE = 'nul'
+        [void](Invoke-RuntimeCommand $python @('-I','-m','pip','--isolated','--disable-pip-version-check','install',
+            '--no-input','--no-cache-dir','--index-url','https://pypi.org/simple',
+            '--only-binary=:all:','-r',$manifest) 300)
+        [void](Invoke-RuntimeCommand $python @('-I','-m','pip','--isolated','check') 45)
+    }
+    finally { $env:PIP_CONFIG_FILE = $priorConfig }
+    [IO.File]::WriteAllText($complete, $receipt)
+    return $python
 }
 
 function Save-RuntimeVersion([string]$Path, $Version) {
@@ -107,9 +180,10 @@ function Get-RuntimeListeners {
         Group-Object OwningProcess | ForEach-Object { $_.Group[0] })
 }
 
-function Start-Runtime([string]$Launcher, [string]$Root, [string]$Code, [switch]$Reuse, [switch]$PublishedOnly) {
+function Start-Runtime([string]$Launcher, [string]$Root, [string]$Code, [string]$Python, [switch]$Reuse, [switch]$PublishedOnly) {
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Launcher,
                    '-DataRoot', $Root, '-RuntimeCodeRoot', $Code, '-NoBrowser', '-NonInteractive')
+    if ($Python) { $arguments += @('-RuntimePython', $Python) }
     if ($Reuse) { $arguments += '-ReuseRunning' }
     if ($PublishedOnly) { $arguments += '-ReplacePublishedOnly' }
     if ($ResumeDirectory) { $arguments += @('-ResumeDirectory', $ResumeDirectory) }
@@ -126,7 +200,7 @@ function Start-Runtime([string]$Launcher, [string]$Root, [string]$Code, [switch]
         $owner.CommandLine -notmatch '(?:^|\s)--port\s+8001(?:\s|$)') {
         throw 'Selected listener is not an AJob server.'
     }
-    $python = Join-Path $Root '.venv\Scripts\python.exe'
+    if (-not $Python) { $Python = Get-LegacyRuntimePython $Root }
     if ($owner.ExecutablePath -ine $python) {
         $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($owner.ParentProcessId)" -ErrorAction Stop
         if (-not $parent -or $parent.ExecutablePath -ine $python -or
@@ -159,22 +233,22 @@ function Test-RuntimeImport([string]$Python, [string]$Candidate) {
 }
 
 function Start-CurrentRuntime($Version, [string]$Launcher, [string]$Root, [string]$VersionPath, [switch]$PublishedOnly) {
-    try { Start-Runtime $Launcher $Root $Version.code_root -PublishedOnly:$PublishedOnly }
+    try { Start-Runtime $Launcher $Root $Version.code_root -Python (Get-VersionRuntimePython $Version $Root) -PublishedOnly:$PublishedOnly }
     catch {
         if (-not $Version.previous_code_root -or $Version.previous_code_root -eq $Version.code_root) { throw }
-        Start-Runtime $Launcher $Root $Version.previous_code_root -PublishedOnly:$PublishedOnly
+        Start-Runtime $Launcher $Root $Version.previous_code_root -Python (Get-VersionRuntimePython $Version $Root -Previous) -PublishedOnly:$PublishedOnly
         $restored = [ordered]@{commit=$Version.previous_commit; code_root=$Version.previous_code_root;
             previous_commit=$Version.commit; previous_code_root=$Version.code_root;
-            data_working_directory=$Root; python=$Version.python}
+            data_working_directory=$Root; python=(Get-VersionRuntimePython $Version $Root -Previous); previous_python=(Get-VersionRuntimePython $Version $Root)}
         Save-RuntimeVersion $VersionPath $restored
     }
 }
 
-function Activate-Runtime($Version, [string]$Candidate, [string]$Sha, [string]$Launcher, [string]$Root, [string]$VersionPath) {
+function Activate-Runtime($Version, [string]$Candidate, [string]$Sha, [string]$Launcher, [string]$Root, [string]$VersionPath, [string]$CandidatePython) {
     try {
-        Start-Runtime $Launcher $Root $Candidate -PublishedOnly
+        Start-Runtime $Launcher $Root $Candidate -Python $CandidatePython -PublishedOnly
         $next = [ordered]@{commit=$Sha; code_root=$Candidate; previous_commit=$Version.commit;
-            previous_code_root=$Version.code_root; data_working_directory=$Root; python=$Version.python}
+            previous_code_root=$Version.code_root; data_working_directory=$Root; python=$CandidatePython; previous_python=(Get-VersionRuntimePython $Version $Root)}
         Save-RuntimeVersion $VersionPath $next
         return $true
     }
@@ -196,8 +270,10 @@ function Invoke-UpdateCycle($Version, [string]$Runtime, [string]$Launcher, [stri
             if (Invoke-RuntimeCommand $git @('-C', $Version.code_root, 'status', '--porcelain', '--untracked-files=all')) {
                 throw 'Active runtime has local changes; defer update.'
             }
-            $prepared = Prepare-Runtime $Runtime $sha $Version.code_root
-            Test-RuntimeImport $Version.python $prepared
+            $prepared = Prepare-Runtime $Runtime $sha
+            $candidatePython = Prepare-RuntimePython $Root $sha $prepared
+            Test-RuntimeImport $candidatePython $prepared
+            if ((Get-ApprovedRuntimeSha $Version.commit) -cne $sha) { throw 'main or its checks changed during preparation.' }
             $candidate = $prepared
         }
     }
@@ -205,10 +281,16 @@ function Invoke-UpdateCycle($Version, [string]$Runtime, [string]$Launcher, [stri
     if ($candidate) {
         # Start-Runtime delegates replacement to the ownership-checking launcher;
         # Activate-Runtime preserves the old pointer and restarts it on failure.
-        [void](Activate-Runtime $Version $candidate $sha $Launcher $Root $VersionPath)
+        [void](Activate-Runtime $Version $candidate $sha $Launcher $Root $VersionPath $candidatePython)
     }
     elseif (@(Get-RuntimeListeners).Count) {
-        Start-Runtime $Launcher $Root $Version.code_root -Reuse
+        try { Start-Runtime $Launcher $Root $Version.code_root -Python (Get-VersionRuntimePython $Version $Root) -Reuse }
+        catch {
+            # An interruption after candidate start but before publication may
+            # leave a different interpreter listening. Recover the saved pair;
+            # ownership checks still refuse development or unknown processes.
+            Start-CurrentRuntime $Version $Launcher $Root $VersionPath -PublishedOnly
+        }
     }
     else { Start-CurrentRuntime $Version $Launcher $Root $VersionPath -PublishedOnly }
 }

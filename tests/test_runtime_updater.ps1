@@ -4,11 +4,23 @@ $ErrorActionPreference = 'Stop'
 $originalCommand = ${function:Invoke-RuntimeCommand}
 $originalStart = ${function:Start-Runtime}
 $originalSave = ${function:Save-RuntimeVersion}
+$apiOriginal = ${function:Get-PublicRuntimeApi}
+$script:apiArgs = $null
+function Invoke-RestMethod { param($Uri,$Headers,$UserAgent,$TimeoutSec,$MaximumRedirection,$ErrorAction,[switch]$UseBasicParsing)
+    $script:apiArgs = @{Uri=$Uri; Headers=$Headers; Redirect=$MaximumRedirection}
+    return @{object=@{sha=('a' * 40)}}
+}
+[void](& $apiOriginal 'git/ref/heads/main')
+if ($script:apiArgs.Uri -cne 'https://api.github.com/repos/yoavbenNun/AJob/git/ref/heads/main' -or
+    $script:apiArgs.Headers.ContainsKey('Authorization') -or $script:apiArgs.Redirect -ne 0) {
+    throw 'Public approval must use fixed HTTPS without credentials or redirects'
+}
+Remove-Item Function:\Invoke-RestMethod
 $script:responses = New-Object Collections.Queue
-function Invoke-RuntimeCommand { param($File, $Arguments, $Seconds)
+function Get-PublicRuntimeApi { param($Path)
     $value = $script:responses.Dequeue()
     if ($value -eq 'NETWORK_FAILURE') { throw 'offline' }
-    return $value
+    return ($value | ConvertFrom-Json)
 }
 $script:assertions = 0
 function Assert($Condition, $Message) {
@@ -31,7 +43,9 @@ $PSModuleAutoLoadingPreference='None'
 if(Get-Command Get-FileHash -ErrorAction SilentlyContinue) { throw 'Fixture must start without Get-FileHash' }
 . $Updater -LibraryOnly
 if(-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) { throw 'Updater must explicitly import Get-FileHash' }
-Assert-RuntimeDependencies (Join-Path $Fixture 'old') (Join-Path $Fixture 'new')
+$oldHash = (Get-FileHash -LiteralPath (Join-Path $Fixture 'old\requirements.txt')).Hash
+$newHash = (Get-FileHash -LiteralPath (Join-Path $Fixture 'new\requirements.txt')).Hash
+if ($oldHash -cne $newHash) { throw 'Expected identical fixture hashes' }
 Write-Output 'EXPLICIT_MODULE_HASH_OK'
 exit 0
 '@
@@ -77,18 +91,28 @@ Assert $offline 'Offline must take the fallback path'
 
 $script:starts = @()
 $script:saved = $false
-function Start-Runtime { param($Launcher,$Root,$Code)
+function Start-Runtime { param($Launcher,$Root,$Code,$Python)
     $script:starts += $Code
     if ($Code -eq 'broken') { throw 'startup failed' }
 }
-function Save-RuntimeVersion { param($Path,$Version) $script:saved = $true }
-$version = @{commit=$old;code_root='previous';python='python'}
+function Save-RuntimeVersion { param($Path,$Version) $script:saved = $true; $script:published = $Version }
+$version = @{commit=$old;code_root='previous'}
 Assert (-not (Activate-Runtime $version 'broken' $sha 'launcher' 'root' 'pointer')) 'Failed startup must roll back'
 Assert (($script:starts -join ',') -eq 'broken,previous') 'Rollback must launch previous code'
 Assert (-not $script:saved) 'Failed startup must not publish pointer'
 $script:starts = @()
-Assert (Activate-Runtime $version 'candidate' $sha 'launcher' 'root' 'pointer') 'Successful startup must publish'
+Assert (Activate-Runtime $version 'candidate' $sha 'launcher' 'root' 'pointer' 'candidate-python') 'Successful startup must publish'
 Assert $script:saved 'Success must save pointer'
+Assert ($script:published.python -eq 'candidate-python') 'Published pair must record candidate interpreter'
+Assert ($script:published.previous_python -eq (Join-Path root '.venv\Scripts\python.exe')) 'Published pair must retain legacy interpreter'
+$releaseRoot = 'C:\synthetic-runtime'
+$pair = @{commit=$sha; code_root=(Join-Path $releaseRoot ".local-runtime\releases\$sha"); python=(Get-ReleaseRuntimePython $releaseRoot $sha)}
+Assert ((Get-VersionRuntimePython $pair $releaseRoot) -eq $pair.python) 'Known release pair may be resolved'
+$pair.python = Get-ReleaseRuntimePython $releaseRoot $old
+$wrongPair = $false
+try { Get-VersionRuntimePython $pair $releaseRoot } catch { $wrongPair = $true }
+Assert $wrongPair 'Mismatched release Python must be rejected'
+
 function Save-RuntimeVersion { throw 'atomic publish failed' }
 $script:starts = @()
 Assert (-not (Activate-Runtime $version 'candidate' $sha 'launcher' 'root' 'pointer')) 'Publish failure must roll back'
@@ -104,17 +128,6 @@ $pointer = Join-Path $temp 'version.json'
 '{"commit":"old"}' | Set-Content -LiteralPath $pointer
 Save-RuntimeVersion $pointer @{commit='new';previous_commit='old'}
 Assert ((Get-Content -Raw $pointer | ConvertFrom-Json).previous_commit -eq 'old') 'Atomic pointer must retain previous SHA'
-$oldPath = Join-Path $temp 'old'
-$newPath = Join-Path $temp 'new'
-[void](New-Item -ItemType Directory -Path $oldPath, $newPath)
-'unchanged' | Set-Content (Join-Path $oldPath 'requirements.txt')
-'unchanged' | Set-Content (Join-Path $newPath 'requirements.txt')
-Assert-RuntimeDependencies $oldPath $newPath
-'changed' | Set-Content (Join-Path $newPath 'requirements.txt')
-$blocked = $false
-try { Assert-RuntimeDependencies $oldPath $newPath } catch { $blocked = $true }
-Assert $blocked 'Changed dependencies must require manual setup'
-
 # Exercise actual Git worktree preparation locally. Substitute only the remote;
 # no GitHub writes, development refs or live databases are involved.
 $fixtureRepo = Join-Path $temp 'fixture-repository'
@@ -127,12 +140,12 @@ function Invoke-RuntimeCommand { param($File, [string[]]$Arguments, [int]$Second
     $Arguments = @($Arguments | ForEach-Object { if ($_ -eq 'https://github.com/yoavbenNun/AJob.git') { $fixtureRepo } else { $_ } })
     & $originalCommand $File $Arguments $Seconds
 }
-$prepared = Prepare-Runtime (Join-Path $temp 'runtime') $fixtureSha $fixtureRepo
+$prepared = Prepare-Runtime (Join-Path $temp 'runtime') $fixtureSha
 Assert ((& $originalCommand 'git' @('-C', $prepared, 'rev-parse', 'HEAD')) -eq $fixtureSha) 'Prepared worktree must use exact SHA'
-Assert ((Prepare-Runtime (Join-Path $temp 'runtime') $fixtureSha $fixtureRepo) -eq $prepared) 'Clean prepared worktree should be reusable'
+Assert ((Prepare-Runtime (Join-Path $temp 'runtime') $fixtureSha) -eq $prepared) 'Clean prepared worktree should be reusable'
 'uncommitted' | Set-Content (Join-Path $prepared 'local-change.txt')
 $dirtyRejected = $false
-try { Prepare-Runtime (Join-Path $temp 'runtime') $fixtureSha $fixtureRepo } catch { $dirtyRejected = $true }
+try { Prepare-Runtime (Join-Path $temp 'runtime') $fixtureSha } catch { $dirtyRejected = $true }
 Assert $dirtyRejected 'Dirty candidate must be preserved and refused'
 Assert ((Get-Content (Join-Path $prepared 'local-change.txt')) -eq 'uncommitted') 'Refusal must preserve local edits'
 ${function:Invoke-RuntimeCommand} = $originalCommand
@@ -218,7 +231,7 @@ function Start-Runtime { param($Launcher,$Root,$Code,[switch]$PublishedOnly)
     throw 'synthetic development listener must not be stopped'
 }
 function Save-RuntimeVersion { throw 'must not publish' }
-$devVersion = @{commit=$old;code_root='previous';previous_commit='older';previous_code_root='older-runtime';python='python'}
+$devVersion = @{commit=$old;code_root='previous';previous_commit='older';previous_code_root='older-runtime'}
 $refused = $false
 try { [void](Activate-Runtime $devVersion 'candidate' $sha 'launcher' 'root' 'pointer') } catch { $refused=$true }
 Assert ($refused -and ($script:safetyFlags -join ',') -eq 'True,True,True') 'Candidate rejection and every rollback must protect a development listener'
@@ -231,7 +244,7 @@ function Start-Runtime { param($Launcher,$Root,$Code)
     if ($Code -eq 'broken') { throw 'synthetic startup failure' }
 }
 function Save-RuntimeVersion { param($Path,$Version) $script:savedVersion=$Version }
-$broken = @{commit=$sha;code_root='broken';previous_commit=$old;previous_code_root='healthy';python='python'}
+$broken = @{commit=$sha;code_root='broken';previous_commit=$old;previous_code_root='healthy'}
 Start-CurrentRuntime $broken 'launcher' 'root' 'pointer'
 Assert (($script:starts -join ',') -eq 'broken,healthy') 'Broken active runtime must start its previous runtime'
 Assert ($script:savedVersion.commit -eq $old) 'Fallback may publish only the verified previous version'
@@ -247,21 +260,22 @@ $script:cycleSha = $sha
 $script:cycleFailure = ''
 function Get-Command { param($Name,$ErrorAction) [PSCustomObject]@{Source='synthetic-git'} }
 function Invoke-RuntimeCommand { param($File,$Arguments,$Seconds,[switch]$IgnoreOutput) $script:events += 'clean'; return '' }
-function Get-ApprovedRuntimeSha { param($Current) $script:events += 'check'; if ($script:cycleFailure -eq 'offline') { throw 'offline' }; return $script:cycleSha }
-function Prepare-Runtime { param($Runtime,$Sha,$Previous) $script:events += 'prepare'; if ($script:cycleFailure -eq 'prepare') { throw 'prepare failed' }; return 'candidate' }
+function Get-ApprovedRuntimeSha { param($Current) $script:events += 'check'; if ($script:cycleFailure -eq 'offline') { throw 'offline' }; if ($script:cycleFailure -eq 'changed-main' -and $script:events -contains 'validate') { return $old }; return $script:cycleSha }
+function Prepare-Runtime { param($Runtime,$Sha) $script:events += 'prepare'; if ($script:cycleFailure -eq 'prepare') { throw 'prepare failed' }; return 'candidate' }
+function Prepare-RuntimePython { param($Root,$Sha,$Candidate) $script:events += 'environment'; return 'synthetic-python' }
 function Test-RuntimeImport { param($Python,$Candidate) $script:events += 'validate'; if ($script:cycleFailure -eq 'validate') { throw 'invalid' } }
 function Get-RuntimeListeners { if ($script:cycleListener) { return 'synthetic-listener' } }
 function Start-Runtime { param($Launcher,$Root,$Code,[switch]$Reuse) $script:events += "reuse:$Reuse" }
 function Start-CurrentRuntime { param($Version,$Launcher,$Root,$VersionPath,[switch]$PublishedOnly) $script:events += "start-current:$PublishedOnly" }
 function Activate-Runtime { param($Version,$Candidate,$Sha,$Launcher,$Root,$VersionPath) $script:events += 'activate'; return $true }
-$version = @{commit=$old;code_root='old';python='synthetic'}
+$version = @{commit=$old;code_root='old'}
 Invoke-UpdateCycle $version 'runtime' 'launcher' 'root' 'pointer'
-Assert (($script:events -join ',') -eq 'check,clean,prepare,validate,activate') 'Running server must be updated only after candidate validation'
+Assert (($script:events -join ',') -eq 'check,clean,prepare,environment,validate,check,activate') 'Running server must be updated only after candidate validation'
 $script:events = @(); $script:cycleListener = $false
 Invoke-UpdateCycle $version 'runtime' 'launcher' 'root' 'pointer'
-Assert (($script:events -join ',') -eq 'check,clean,prepare,validate,activate') 'Stopped server must activate the validated candidate'
+Assert (($script:events -join ',') -eq 'check,clean,prepare,environment,validate,check,activate') 'Stopped server must activate the validated candidate'
 $script:cycleListener = $true
-foreach ($failure in 'offline','prepare','validate') {
+foreach ($failure in 'offline','prepare','validate','changed-main') {
     $script:events = @(); $script:cycleFailure = $failure
     [void](Invoke-UpdateCycle $version 'runtime' 'launcher' 'root' 'pointer')
     Assert ($script:events[-1] -eq 'reuse:True' -and 'activate' -notin $script:events) "Failure $failure must preserve a running server"
