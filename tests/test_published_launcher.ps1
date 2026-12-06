@@ -96,6 +96,24 @@ $script:healthName = 'AJob'
 Stop-OwnedDashboard $script:connections[0]
 Assert (($script:stopped -join ',') -eq '123') 'Only verified current owner may be stopped'
 
+# A SHA-specific interpreter must never get ownership of another release.
+$releaseA = 'a' * 40
+$releaseB = 'b' * 40
+$legacyPython = $pythonPath
+$appRoot = Join-Path $runtimeRoot "releases\$releaseA"
+$pythonPath = Get-ReleasePython $appRoot
+$otherApp = Join-Path $runtimeRoot "releases\$releaseB"
+$otherPython = Get-ReleasePython $otherApp
+$script:connections = @(New-Connection 123 2)
+$script:processes[123] = New-Server $pythonPath $otherApp
+Assert ($null -eq (Get-AJobProcess 123)) 'Different release interpreter must not establish ownership'
+$script:processes[123] = New-Server $pythonPath $appRoot
+Assert (Test-DashboardReady) 'The selected coherent release and interpreter must be ready'
+$script:processes[123] = New-Server $otherPython $otherApp
+Assert (-not (Test-DashboardReady)) 'Different coherent pair is not the requested ready release'
+Stop-OwnedDashboard $script:connections[0] -PublishedOnly
+Assert ($script:stopped[-1] -eq 123) 'A previous coherent published pair is eligible for verified replacement'
+
 # Execute the complete startup path in a child shell with synthetic filesystem
 # and process fixtures. Every network/process operation is replaced; no server,
 # credentials or production port is used. A dead child must fail before sleeping.
