@@ -188,8 +188,23 @@ class WindowStore(ScanStore):
         slot, owner = self.scan_owner
         if owner != run_id:
             raise LeaseLost('Wrong scan owner')
-        completed = self.completed_sources(slot)
-        if set(enabled_names) <= completed:
+        expected = set(enabled_names)
+        completed = self.completed_sources(slot) & expected
+        current_metrics = [
+            (row['company'], json.loads(row['metrics']))
+            for row in self.execute(
+                'SELECT company,metrics FROM scan_source_metrics WHERE run_id=? ORDER BY company',
+                (run_id,),
+            )
+        ]
+        deferred = {name for name, metric in current_metrics
+                    if metric.get('error_type') == 'WorkdayRateLimitCooldown'}
+        deferred &= expected - completed
+        # Older senders deserialize persisted run summaries into a strict
+        # dataclass. Keep its JSON unchanged for safe rollback, and put the
+        # optional snapshot on one real metric (never create a faux source).
+        coverage = {'completed': len(completed), 'expected': len(expected), 'deferred': len(deferred)}
+        if expected <= completed:
             summary.status = 'full'
         elif completed and summary.status == 'failed':
             summary.status = 'partial'
@@ -198,12 +213,17 @@ class WindowStore(ScanStore):
         if summary.status != 'full':
             window = self.execute('SELECT deadline_at FROM scan_windows WHERE slot_key=?', (slot,)).fetchone()
             latest_start = datetime.fromisoformat(window['deadline_at']) - timedelta(minutes=11)
-            eligible = set(enabled_names) - completed
+            eligible = expected - completed
             waits = [until for name, until in self.workday_cooldowns().items()
                      if name in eligible and until <= latest_start]
             retry_at = max([retry_at, *waits])
         with self.transaction():
             self.validate_write()
+            if current_metrics:
+                name, metric = current_metrics[0]
+                metric['window_source_coverage'] = coverage
+                self.execute('UPDATE scan_source_metrics SET metrics=? WHERE run_id=? AND company=?',
+                             (json.dumps(metric), run_id, name))
             self.execute('UPDATE scan_runs SET status=?,finished_at=?,summary=? WHERE run_id=?', (summary.status, stamp(now), json.dumps(summary.counters()), run_id))
             self.execute("UPDATE scan_windows SET status=?,finished_at=?,lease_until=NULL,retry_at=?,error_type=? WHERE slot_key=? AND run_id=?", (summary.status, stamp(now), stamp(retry_at), '' if summary.status == 'full' else 'SourceFailureOrBudget', slot, run_id))
         self.scan_owner = None
@@ -258,6 +278,17 @@ class WindowStore(ScanStore):
         return bool(row and row['attempts'] < 2 and
                     datetime.fromisoformat(row['deadline_at']) > self.clock() + timedelta(minutes=16))
 
+    @staticmethod
+    def _coverage_from_metric_json(metrics):
+        return json.loads(metrics).get('window_source_coverage') if metrics else None
+
+    def coverage_for_run(self, run_id):
+        row = self.execute(
+            'SELECT metrics FROM scan_source_metrics WHERE run_id=? ORDER BY company LIMIT 1',
+            (run_id,),
+        ).fetchone()
+        return self._coverage_from_metric_json(row['metrics']) if row else None
+
     def report(self, days=7, *, include_unresolved=False):
         from src.scheduling.outcomes import window_outcome, window_alert_scope
         rows = []
@@ -273,7 +304,12 @@ class WindowStore(ScanStore):
                 if old['slot_key'] not in known:
                     windows.append((old['slot_key'], old['scheduled_at'], old['deadline_at']))
         for slot, scheduled, deadline in windows:
-            row = self.execute('SELECT * FROM scan_windows WHERE slot_key=?', (slot,)).fetchone()
+            row = self.execute(
+                'SELECT w.*, (SELECT m.metrics FROM scan_source_metrics m '
+                'WHERE m.run_id=w.run_id ORDER BY m.company LIMIT 1) AS first_source_metrics '
+                'FROM scan_windows w WHERE w.slot_key=?', (slot,),
+            ).fetchone()
+            source_coverage = self._coverage_from_metric_json(row['first_source_metrics']) if row else None
             batch = self.execute('SELECT state,error_type FROM notification_batches WHERE slot_key=?', (slot,)).fetchone()
             lease = self.execute('SELECT * FROM delivery_leases WHERE slot_key=?', (slot,)).fetchone()
             jobs = self.execute('SELECT count(*) AS n FROM notification_outbox WHERE origin_slot=?', (slot,)).fetchone()['n']
@@ -294,6 +330,7 @@ class WindowStore(ScanStore):
             rows.append(dict(slot=slot, scheduled=scheduled, deadline=deadline,
                 retry_at=row['retry_at'] if row else None, lease_expired=expired_scan or expired_delivery, started=row['started_at'] if row else None,
                 scan=state, jobs_discovered=jobs, notification=mail, duration_seconds=duration,
+                source_coverage=source_coverage,
                 run_id=row['run_id'] if row else None,
                 scan_attempts=row['attempts'] if row else 0,
                 notification_attempts=lease['attempts'] if lease else 0,

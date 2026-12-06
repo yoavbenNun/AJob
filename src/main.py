@@ -23,6 +23,7 @@ from src.matching.resume_matcher import match_resume_to_job
 from src.matching.eligibility import meets_strict_student_feed, requires_prior_work_experience
 from src.notifications.email_notifier import (
     EmailJobRecommendation,
+    RecommendationUnavailable,
     load_smtp_settings,
 )
 from src.models import JOB_STATUSES
@@ -560,15 +561,19 @@ def _match_payload(job, result, commute, overall_eligible) -> dict:
     }
 
 
-def _cloud_recommendations(summary) -> tuple[EmailJobRecommendation, ...] | None:
+def _cloud_recommendations(
+    summary,
+) -> tuple[EmailJobRecommendation, ...] | RecommendationUnavailable | None:
     encoded = os.getenv("CANDIDATE_PROFILE_JSON", "").strip()
     strict_student = os.getenv("AJOB_STRICT_STUDENT_FEED") == "1"
     if not encoded:
-        print(json.dumps(dict(event="recommendation_metrics", status="profile_unavailable")), flush=True)
-        return () if strict_student else None
+        print(json.dumps(dict(event="recommendation_metrics", status="profile_unavailable",
+                              strict_student_feed=strict_student)), flush=True)
+        return RecommendationUnavailable.PROFILE if strict_student else None
     profile = load_safe_profile_json(encoded).to_resume_profile()
     recommendations = []
     metrics = dict(event="recommendation_metrics", status="complete", considered=0,
+                   strict_student_feed=strict_student,
                    candidate_ineligible=0, prior_work_required=0, location_blocked=0, location_unknown=0,
                    recommended=0, exclusion_counts_overlap=True,
                    eligibility_by_status=dict(student_eligible=0, potentially_eligible=0, ineligible=0))

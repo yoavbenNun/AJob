@@ -7,6 +7,7 @@ import smtplib
 import ssl
 from dataclasses import dataclass
 from email.message import EmailMessage
+from enum import Enum
 from typing import Callable, Mapping
 
 from src.location.commute import classify_job_location, resolve_job_destination
@@ -23,6 +24,10 @@ class EmailJobRecommendation:
     reason: str
     eligibility_status: str = 'student_eligible'
     eligibility_reason: str = ''
+
+
+class RecommendationUnavailable(Enum):
+    PROFILE = "profile_unavailable"
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,7 +90,7 @@ def load_smtp_settings(environ: Mapping[str, str] | None = None) -> SmtpSettings
 def compose_scan_summary(
     settings: SmtpSettings,
     summary,
-    recommendations: tuple[EmailJobRecommendation, ...] | None = None,
+    recommendations: tuple[EmailJobRecommendation, ...] | RecommendationUnavailable | None = None,
 ) -> EmailMessage:
     """Build a plain-text scan summary without including application data."""
     message = EmailMessage()
@@ -94,6 +99,9 @@ def compose_scan_summary(
     discovered = tuple(getattr(summary, "new_jobs", ()))
     dismissed_urls = {job.job_url for job in discovered if job.status == "ignored"}
     new_jobs = tuple(job for job in discovered if job.status != "ignored")
+    profile_unavailable = recommendations is RecommendationUnavailable.PROFILE
+    if profile_unavailable:
+        recommendations = ()
     if recommendations is not None:
         recommendations = tuple(item for item in recommendations
                                 if item.eligible and item.eligibility_status != 'ineligible'
@@ -108,9 +116,33 @@ def compose_scan_summary(
     message["Subject"] = (f"AJob: {notified_count} new matching job(s)" if recommendations is not None
                           else f"AJob: {notified_count} new role(s) for review")
     possible_count = sum(item.eligibility_status == 'potentially_eligible' for item in (recommendations or ()))
+    if profile_unavailable:
+        message.replace_header("Subject", "AJob: student matching unavailable")
     if possible_count:
         message.replace_header('Subject', f'{message["Subject"]}; {possible_count} possible match(es)')
-    if recommendations is not None:
+    status = getattr(summary, "status", "complete")
+    coverage = getattr(summary, "source_coverage", None)
+    partial = status in {"partial", "failed"}
+    if coverage is not None:
+        completed, expected = coverage["completed"], coverage["expected"]
+        deferred = coverage["deferred"]
+        partial = partial or completed < expected
+        progress = f"{completed}/{expected} sources completed"
+        message.replace_header("Subject", f'{message["Subject"]} | {progress}')
+        coverage_detail = f"Coverage at report time: {progress}.\n"
+        if deferred:
+            coverage_detail += f"Deferred during the latest attempt (rate-limit cooldown): {deferred}.\n"
+    else:
+        coverage_detail = "Coverage at report time: exact source counts unavailable.\n" if partial else ""
+        if partial:
+            message.replace_header("Subject", f'{message["Subject"]} | incomplete coverage')
+    if partial:
+        if not notified_count and not profile_unavailable:
+            coverage_detail += "Zero reported matches does not mean all sources were checked.\n"
+        coverage_detail += "Any later scan retry is not reflected in this email.\n"
+    if profile_unavailable:
+        details = "Discovered jobs are still available separately in All discoveries."
+    elif recommendations is not None:
         groups = []
         for status, heading in (('student_eligible', 'Student eligible'),
                                 ('potentially_eligible', 'Possible Matches — confirm eligibility')):
@@ -132,14 +164,20 @@ def compose_scan_summary(
     eligibility_summary = (f"Possible matches requiring review: {possible_count}\n"
                            if recommendations is not None else
                            "Eligibility not assessed; discovered roles require review.\n")
+    if profile_unavailable:
+        eligibility_summary = (
+            "Strict student matching was not evaluated: no candidate profile is "
+            "configured. No personal recommendations were sent.\n"
+        )
     message.set_content(
-        f"AJob scan {getattr(summary, 'status', 'complete')}.\n\n"
-        f"Companies scanned: {summary.companies_scanned}\n"
+        f"AJob scan {status}.\n"
+        f"{coverage_detail}\n"
+        f"Companies attempted in the latest run: {summary.companies_scanned}\n"
         f"Candidates found: {summary.jobs_found}\n"
         f"Relevant roles saved: {summary.jobs_saved}\n"
         f"New relevant roles: {len(new_jobs)}\n"
         f"{eligibility_summary}"
-        f"Company failures: {summary.failures}\n"
+        f"Incomplete results in the latest run (including deferred): {summary.failures}\n"
         f"Failure reason: {getattr(summary, 'failure_reason', '') or 'none'}\n"
         f"\n{details}\n"
     )
@@ -149,7 +187,7 @@ def compose_scan_summary(
 def send_scan_summary(
     settings: SmtpSettings,
     summary,
-    recommendations: tuple[EmailJobRecommendation, ...] | None = None,
+    recommendations: tuple[EmailJobRecommendation, ...] | RecommendationUnavailable | None = None,
     smtp_factory: Callable[..., smtplib.SMTP] = smtplib.SMTP,
 ) -> None:
     """Send a scan summary using explicit TLS when enabled."""

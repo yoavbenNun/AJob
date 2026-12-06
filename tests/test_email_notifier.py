@@ -181,3 +181,30 @@ def test_unranked_summary_excludes_foreign_and_unverified_locations() -> None:
     assert "Domestic intern" in body
     assert "Unverified intern" not in body
     assert "Foreign intern" not in body
+
+
+def test_deferred_source_is_not_reported_as_covered() -> None:
+    from src.scrapers.budgeted_scan import DurableSummary
+
+    summary = DurableSummary(
+        status="partial",
+        companies_scanned=1,
+        failures=1,
+        source_coverage={"completed": 2, "expected": 3, "deferred": 1},
+    )
+    message = compose_scan_summary(load_smtp_settings(ENV), summary, ())
+    body = message.get_content()
+    assert message["Subject"] == "AJob: 0 new matching job(s) | 2/3 sources completed"
+    assert "Coverage at report time: 2/3 sources completed." in body
+    assert "Deferred during the latest attempt (rate-limit cooldown): 1." in body
+    assert "Companies attempted in the latest run: 1" in body
+
+
+def test_legacy_partial_report_does_not_guess_coverage() -> None:
+    from src.scrapers.budgeted_scan import DurableSummary
+
+    summary = DurableSummary(status="partial", companies_scanned=1, failures=3)
+    message = compose_scan_summary(load_smtp_settings(ENV), summary, ())
+    assert message["Subject"].endswith("incomplete coverage")
+    assert "exact source counts unavailable" in message.get_content()
+    assert "/" not in message.get_content()

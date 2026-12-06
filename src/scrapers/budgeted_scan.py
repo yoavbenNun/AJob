@@ -33,6 +33,7 @@ class DurableSummary:
     new_jobs: list = field(default_factory=list)
     metrics: list = field(default_factory=list)
     closure_snapshots: dict = field(default_factory=dict)
+    source_coverage: dict | None = None
 
     def counters(self):
         return {key: getattr(self, key) for key in (

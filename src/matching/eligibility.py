@@ -203,8 +203,8 @@ def candidate_is_studying(resume: ResumeProfile) -> bool:
 
 def _remaining_studies(clause: str, resume: ResumeProfile, today: date):
     requirement = re.search(
-        r'\b(\d+|one|two|three|four|five|six)\s+(?:(?:full|academic)\s+)?'
-        r'(years?|semesters?|terms?)\s+(?:of\s+(?:studies|study|your degree)\s+)?'
+        r'\b(\d+|one|two|three|four|five|six)(?:\s+|\s*-\s*)(?:(?:full|academic)\s+)?'
+        r'(years?|semesters?|terms?)\s+(?:(?:of\s+)?(?:studies|study|your degree)\s+)?'
         r'(?:remaining|left|(?:until|till|before|to)\s+(?:your\s+)?graduation)\b',
         clause,
     )
@@ -273,6 +273,18 @@ _PRIOR_EMPLOYMENT = re.compile(
     r"(?:prior |previous )?(?:professional|industry|commercial)|"
     r"prior employment) experience\b"
 )
+# An occupational support requirement is different from familiarity with equipment
+# or tools. Keep this targeted: bare "experience with Python" is a skill.
+_OCCUPATIONAL_EXPERIENCE = re.compile(
+    r"\b(?:help[ -]?desk|service[ -]desk) experience\b|"
+    r"\bexperience (?:working|providing support) (?:on |in |at |for )"
+    r"(?:a |an |the )?(?:help[ -]?desk|service[ -]desk)\b"
+)
+_NON_EMPLOYMENT_ALTERNATIVE = re.compile(
+    r"\b(?:coursework|(?:classroom|academic|personal|school) projects?|"
+    r"volunteer(?:ing)? (?:experience|work)) (?:also )?"
+    r"(?:counts?|qualifies|is accepted|is sufficient|is fine)\b"
+)
 _OPTIONAL_SECTION = r"^(?:preferred (?:qualifications|requirements)|nice to have|(?:an )?advantage|what sets you apart)\b"
 _OTHER_SECTION = r"^(?:responsibilities|what you(?:'ll| will) do|benefits|about us|what we offer)\b"
 
@@ -294,10 +306,14 @@ def requires_prior_work_experience(job: JobPosting) -> bool:
                     continue
                 if not (required or re.search(r'\b(?:must|required|mandatory|minimum|at least)\b', clause)):
                     continue
-                if re.search(r'\b(?:no|without)\s+(?:\w+\s+){0,4}experience\b|'
+                if re.search(r'\b(?:no|without)\s+(?:[\w-]+\s+){0,4}experience\b|'
                              r'\b(?:0|zero)\s*(?:[-–]|to)\s*\d+\s+years?\b', clause):
                     continue
                 if _WORK_YEARS.search(clause) or _PRIOR_EMPLOYMENT.search(clause):
+                    return True
+                if (_OCCUPATIONAL_EXPERIENCE.search(clause)
+                        and not re.search(r'\b(?:a plus|desirable|optional)\b', clause)
+                        and not _NON_EMPLOYMENT_ALTERNATIVE.search(line)):
                     return True
     return False
 

@@ -162,11 +162,32 @@ def test_partial_retry_only_visits_unfinished_sources(environment):
         for company in remaining:
             store.record_metrics(run, company.name, {'status': 'full' if company.name == 'Synthetic' or len(calls) == 2 else 'failed'})
         return DurableSummary(status='partial' if len(calls) == 1 else 'full')
-    sender = lambda *args: None
+    companies.append(Company('Paused', 'https://example.test', enabled=False))
+    sent = []
+    sender = lambda _, message: sent.append(message)
     assert scheduled_tick(companies, repo, SETTINGS, clock=clock, scanner=scan, sender=sender) == 1
+    assert len(sent) == 1
+    assert '1/2 sources completed' in sent[0]['Subject']
+    initial_body = sent[0].get_content()
+    assert '1/2 sources completed' in initial_body
+    assert 'Zero reported matches does not mean all sources were checked.' in initial_body
+    assert 'Any later scan retry is not reflected in this email.' in initial_body
     clock.advance(minutes=6)
     assert scheduled_tick(companies, repo, SETTINGS, clock=clock, scanner=scan, sender=sender) == 0
     assert calls == [['Synthetic','Second'], ['Second']]
+    assert len(sent) == 1 and sent[0].get_content() == initial_body
+    store = WindowStore(repo, clock)
+    try:
+        assert store.report(1)[0]['source_coverage'] == {
+            'completed': 2, 'expected': 2, 'deferred': 0,
+        }
+        for row in store.execute('SELECT summary FROM scan_runs'):
+            # The previous build unpacks exactly these keys.
+            assert set(json.loads(row['summary'])) == {
+                'status', 'companies_scanned', 'jobs_found', 'jobs_relevant', 'jobs_saved', 'failures',
+            }
+    finally:
+        store.close()
 
 
 def test_scan_budget_reserves_notification_time(environment):
@@ -389,5 +410,8 @@ def test_repeated_workday_no_hint_reduces_probes_without_blocking_other_sources(
     store = WindowStore(repo, clock)
     try:
         assert store.workday_cooldowns() == {'Limited': clock() + timedelta(hours=1)}
+        assert store.report(1)[-1]['source_coverage'] == {
+            'completed': 1, 'expected': 2, 'deferred': 1,
+        }
     finally:
         store.close()

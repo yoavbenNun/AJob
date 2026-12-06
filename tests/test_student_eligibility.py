@@ -149,6 +149,10 @@ def test_safe_cloud_profile_roundtrip_preserves_ongoing_studies():
      'B.Sc. student in Software Engineering, with at least 2 years remaining until graduation.', '2027', 'ineligible'),
     ('Software Student', 'At least 3 full semesters remaining until graduation.', '2027', 'potentially_eligible'),
     ('Software Student', 'Minimum 2 years until graduation.', '', 'potentially_eligible'),
+    ('Software Student', 'At least 2-years study remaining.', '', 'potentially_eligible'),
+    ('Software Student', 'At least 2-years study remaining.', '2027', 'ineligible'),
+    ('Software Student', 'At least 2-year study remaining.', '2028-10-18', 'student_eligible'),
+    ('Software Student', 'At least 2 – years of studies remaining.', '', 'potentially_eligible'),
     ('Software Student', 'Minimum 1 year until graduation.', '2027', 'potentially_eligible'),
     ('Software Student', 'Minimum two years until graduation.', '2029', 'student_eligible'),
     ('Software Student', 'Minimum 2 years of studies remaining until your graduation.', '2027', 'ineligible'),
@@ -241,6 +245,13 @@ def test_non_coding_degree_route_checks_applicant_requirements(title, requiremen
     ('0-2 years of work experience.', '', False),
     ('2 years of studies remaining until graduation.', '', False),
     ('Experience with Python and SQL.', '', False),
+    ('', 'Qualifications\nHelp desk experience, including PC support, networking, permissions, etc.', True),
+    ('Help-desk experience is a plus.', '', False),
+    ('No help-desk experience required.', '', False),
+    ('Helpdesk experience; coursework counts.', '', False),
+    ('Service desk experience is required.', '', True),
+    ('Experience with help-desk software.', '', False),
+    ('', 'Responsibilities\nHelp desk experience for customers and staff.', False),
     ('2 years of Python experience.', '', False),
     ('', 'Our team has two years of experience with its tooling.', False),
 ])
@@ -280,4 +291,35 @@ def test_strict_student_email_requires_verified_hours_and_study(monkeypatch):
     summary = SimpleNamespace(new_jobs=(positive, absent, full, wrong_degree, required))
     assert [item.title for item in _cloud_recommendations(summary)] == ['Valid Student']
     monkeypatch.delenv('CANDIDATE_PROFILE_JSON')
-    assert _cloud_recommendations(summary) == ()
+    from src.notifications.email_notifier import RecommendationUnavailable
+    assert _cloud_recommendations(summary) is RecommendationUnavailable.PROFILE
+
+
+def test_sap_qualification_wording_at_student_email_entrypoint(monkeypatch):
+    from types import SimpleNamespace
+    from src.main import _cloud_recommendations
+    from src.matching.eligibility import requires_prior_work_experience
+    from src.resume.safe_profile import build_safe_profile
+
+    monkeypatch.setenv('AJOB_STRICT_STUDENT_FEED', '1')
+    monkeypatch.setenv('CANDIDATE_PROFILE_JSON', build_safe_profile(STUDENT).to_json())
+    common = (
+        'Develop internal support tools and document technical problems for users.\n'
+        'Employment type: Part-time\n'
+        'Qualifications\n'
+        'Currently pursuing a bachelor degree in software engineering.\n'
+    )
+    # Employer wording under test. The common body provides an unambiguous
+    # qualifying degree and hours, so neither can mask the two regressions.
+    help_desk = 'Help desk experience, including PC support, networking, permissions, etc.\n'
+    studies = 'At least 2-years study remaining.\n'
+    sap = posting('SAP-style Student', description=common + help_desk + studies)
+    academic_only = posting('Academic Gate Student', description=common + studies)
+    experience_only = posting('Support Gate Student', description=common + help_desk)
+    positive = posting('Valid Student', description=common + 'Experience with Python.')
+    optional = posting('Optional Work Student', description=common + 'Help desk experience is a plus.')
+    assert requires_prior_work_experience(sap)
+    assert match_resume_to_job(STUDENT, sap).eligibility_status == 'potentially_eligible'
+    assert [entry.title for entry in _cloud_recommendations(SimpleNamespace(
+        new_jobs=[sap, academic_only, experience_only, positive, optional]
+    ))] == ['Valid Student', 'Optional Work Student']
