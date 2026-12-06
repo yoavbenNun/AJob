@@ -375,6 +375,11 @@ reusable lesson appears.
 
 ## Notifications and scheduled runs
 
+- Persist a completed/expected source count per scheduled slot from distinct
+  enabled sources with full metrics across its attempts. Deferred sources do not
+  count as complete. A frozen one-per-slot email is a snapshot; label incomplete
+  coverage next to the match total and never rewrite sent mail after a scan retry.
+
 - A report may contain aged FINAL_FAILURE warnings alongside fresh operational
   failures. Identify which rows actually affect the exit before blaming history.
   SMTP acceptance, a verified Actions failure receipt and inbox delivery are
@@ -655,3 +660,19 @@ reusable lesson appears.
   and lengthen consecutive no-hint cooldowns to two and then six hours.
   A deferred wake is not a new probe; a usable Retry-After takes precedence.
   Let healthy companies proceed and never count a deferred source as covered.
+
+- The installed Windows updater launches through its separate, previously copied
+  PowerShell script. Put dashboard feed defaults in the versioned Uvicorn entry
+  point; verify the serving runtime and its effective mode independently of the
+  scheduled scanner's mode. An unavailable profile must not fall back to
+  unverified recommendations when strict mode is active.
+
+- Test academic availability and employment history independently with real
+  qualification wording: accept hyphenated counts and omitted "of" in study
+  requirements, and distinguish required help-desk experience from preferred
+  experience, accepted coursework, or familiarity with tools.
+- A secondary job-alert channel is supplemental discovery, not proof of an
+  employer's coverage. Verify the official listing, deduplicate by requisition,
+  and never replace a deferred or blocked source status with a single alert.
+  Do not treat an alternative public front end as a supported automation feed
+  unless access and enumeration are verified.

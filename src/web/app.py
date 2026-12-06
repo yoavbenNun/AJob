@@ -87,6 +87,7 @@ def create_app(
     personal_notes_database_path: str | Path | None = None,
     *,
     cloud_services=None,
+    strict_student_default: bool = False,
     reviewed_contact_evidence: Callable[[JobPosting], tuple[ReviewedContactEvidence, ...]] | None = None,
     contact_people_path: str | Path | None = None,
 ) -> FastAPI:
@@ -139,6 +140,11 @@ def create_app(
         return result
 
     app_started_at = datetime.now(timezone.utc)
+    configured_strict_feed = os.getenv("AJOB_STRICT_STUDENT_FEED")
+    strict_student = (
+        configured_strict_feed != "0" if strict_student_default
+        else configured_strict_feed == "1"
+    )
     allowed_resume_root = Path(resume_directory).resolve() if resume_directory else None
     tailored_resume_root = allowed_resume_root / "tailored" if allowed_resume_root else None
     project_root = Path(__file__).resolve().parents[2]
@@ -175,6 +181,7 @@ def create_app(
             "job_id": job_id,
             "storage": storage,
             "started_at": app_started_at.isoformat(),
+            "strict_student_feed": strict_student,
         }
 
     @app.get("/", response_class=HTMLResponse)
@@ -209,7 +216,6 @@ def create_app(
         paused_companies = [
             configured.name for configured in configured_companies if not configured.enabled
         ]
-        strict_student = os.getenv("AJOB_STRICT_STUDENT_FEED") == "1"
         active_resume = None if cloud_services else get_active_resume(allowed_resume_root)
         active_profile = None
         job_matches = {}
@@ -335,6 +341,7 @@ def create_app(
                 "resume_error": resume_errors.get(resume_error, ""),
                 "job_matches": job_matches,
                 "strict_student_feed": strict_student,
+                "candidate_profile_available": active_profile is not None,
                 "resume_match_failed_ids": resume_match_failed_ids,
                 "resume_match_error": resume_match_error,
                 "company_logos": COMPANY_LOGOS,
@@ -1392,7 +1399,9 @@ def __getattr__(name):
     # Importing the factory from the cloud entry point must not create local
     # databases or inspect resumes. Preserve the desktop Uvicorn app target.
     if name == "app":
-        instance = create_app(resume_directory=os.getenv("RESUME_DIRECTORY"))
+        instance = create_app(
+            resume_directory=os.getenv("RESUME_DIRECTORY"), strict_student_default=True
+        )
         globals()[name] = instance
         return instance
     raise AttributeError(name)

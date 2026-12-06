@@ -10,8 +10,10 @@ from src.scheduling.alert_reporting import alert_exit_code
 
 
 def _summary(store, slot):
-    row = store.execute('SELECT summary FROM scan_runs WHERE slot_key=? ORDER BY started_at DESC LIMIT 1', (slot,)).fetchone()
+    row = store.execute('SELECT run_id,summary FROM scan_runs WHERE slot_key=? ORDER BY started_at DESC LIMIT 1', (slot,)).fetchone()
     summary = DurableSummary(**json.loads(row['summary'])) if row else DurableSummary()
+    if row:
+        summary.source_coverage = store.coverage_for_run(row['run_id'])
     window = store.execute('SELECT status,error_type FROM scan_windows WHERE slot_key=?', (slot,)).fetchone()
     if window:
         summary.status = window['status']

@@ -140,7 +140,7 @@ never through committed files or command history.
 | `SMTP_FROM`, `SMTP_TO` | Sender and recipient, e.g. `sender@example.test`, `recipient@example.test` |
 | `SMTP_USE_TLS` | Defaults to `true`; disabling it is restricted to loopback development servers |
 | `CANDIDATE_PROFILE_JSON` | Optional reduced profile for cloud matching; keep it private |
-| `AJOB_STRICT_STUDENT_FEED` | Set to `1` for verified part-time computing student recommendations only; leave unset for legacy availability behavior. Set as a GitHub Actions repository variable for scheduled mail and as an environment variable for the dashboard. A cloud dashboard also needs the reduced profile; missing profile or hours do not qualify as a verified match. Discoveries remain available separately. |
+| `AJOB_STRICT_STUDENT_FEED` | Defaults to verified part-time computing student recommendations in the scheduled GitHub workflow and desktop dashboard, `uvicorn src.web.app:app`. Set `0` as the Actions repository variable or desktop server process environment variable to restore legacy availability behavior for that surface only. Other entry points require explicit `1`. Missing profile or hours do not qualify as a verified match. Discoveries remain available separately. |
 
 PostgreSQL connections should use `sslmode=verify-full` and a trusted provider CA.
 The dashboard database account needs only SELECT and UPDATE(status) on job postings;
@@ -149,6 +149,12 @@ schema creation belongs to the scanner's initialization path.
 To prepare a cloud profile, run `python -m src.main export-safe-profile` with a private
 resume path. Review the output locally and store it as a GitHub Actions secret.
 Although contact fields are removed, it still contains matching skills and location.
+Verify the scheduled mail mode in Actions via the `recommendation_metrics` event
+(`strict_student_feed: true` with `status: complete` confirms matching used a
+profile). The desktop uses the active local resume. After updating and restarting
+the desktop server, `/health` should return `strict_student_feed: true` and the
+Jobs filter should read **Verified part-time student matches**. These checks are
+separate; neither setting enables or publishes the hosted dashboard.
 
 Cloud scans require persistent PostgreSQL and the SMTP repository secrets. See
 [cloud dispatch setup](docs/cloud-dispatch.md) before configuring your own scheduler.

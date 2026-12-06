@@ -98,7 +98,7 @@
         {% if query %}<span>Search: {{ query }}</span>{% endif %}
         {% for item in selected_statuses %}<span>{{ item|status_label }}</span>{% endfor %}
         {% if selected_company %}<span>{{ selected_company }}</span>{% endif %}
-        <span>{% if relevance == 'all' %}All discoveries{% elif relevance == 'possible' %}Possible matches{% else %}Student + possible · 30%+{% endif %}</span>
+        <span>{% if relevance == 'all' %}All discoveries{% elif relevance == 'possible' %}Possible matches{% elif strict_student_feed %}Verified part-time student matches{% else %}Student + possible · 30%+{% endif %}</span>
         <span>{% if location_scope == 'all' %}All locations{% elif location_scope == 'review' %}Unknown location — review{% else %}Israel + remote{% endif %}</span>
       </div><a class="filter-reset" href="/">Reset filters</a></div>
       {% if jobs %}
@@ -145,7 +145,7 @@
         </article>
         {% endfor %}
       </div>
-      {% else %}<div class="empty"><span class="empty-mark" aria-hidden="true">⌕</span><h2>No matching jobs</h2><p>Try broadening the filters or wait for the next scheduled scan.</p></div>{% endif %}
+      {% else %}<div class="empty"><span class="empty-mark" aria-hidden="true">⌕</span><h2>No matching jobs</h2><p>{% if strict_student_feed and relevance == 'relevant' and not candidate_profile_available %}No candidate profile is available to verify matches. Switch to All discoveries to review collected roles.{% else %}Try broadening the filters or wait for the next scheduled scan.{% endif %}</p></div>{% endif %}
     </section>
   </main>
   <script src="{{ url_for('static', path='ui.js') }}?v=20261016-4" defer></script>
