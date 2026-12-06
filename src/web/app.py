@@ -36,7 +36,11 @@ from src.applications.service import (
 )
 from src.config_loader import load_companies
 from src.matching.resume_matcher import match_resume_to_job
-from src.matching.eligibility import meets_strict_student_feed, requires_prior_work_experience
+from src.matching.eligibility import (
+    explicit_computing_student_role,
+    has_verified_part_time_hours,
+    requires_prior_work_experience,
+)
 from src.location.commute import classify_job_location, resolve_job_destination
 from src.models import JOB_STATUSES, JobPosting
 from src.models import OutreachContact
@@ -225,43 +229,13 @@ def create_app(
             try:
                 active_profile = parse_resume(active_resume)
             except Exception:
-                active_profile = None
                 resume_match_error = True
-            if active_profile is not None:
-                for job in all_jobs:
-                    if job.id is None:
-                        continue
-                    try:
-                        job_matches[job.id] = current_match(active_profile, active_resume, job)
-                    except Exception:
-                        # A malformed posting should not disable matching for every job.
-                        resume_match_failed_ids.add(job.id)
-                        continue
-        if cloud_services and strict_student:
+        elif cloud_services and strict_student:
             try:
                 active_profile = load_safe_profile_json(os.getenv("CANDIDATE_PROFILE_JSON", "")).to_resume_profile()
             except ValueError:
-                active_profile = None
-            if active_profile is not None:
-                for job in all_jobs:
-                    if job.id is not None:
-                        try:
-                            job_matches[job.id] = match_resume_to_job(active_profile, job)
-                        except Exception:
-                            resume_match_failed_ids.add(job.id)
-        candidate_eligible_ids = (
-            {
-                job_id for job_id, match in job_matches.items()
-                if match.eligible and match.eligibility_status != 'ineligible'
-            }
-            if active_profile is not None
-            else None
-        )
-        if strict_student:
-            profile_eligible_ids = candidate_eligible_ids or set()
-            candidate_eligible_ids = {job.id for job in all_jobs
-                if job.id in profile_eligible_ids
-                and meets_strict_student_feed(job, job_matches[job.id].eligibility_status)}
+                pass
+
         domestic_jobs = []
         location_review_jobs = []
         for job in all_jobs:
@@ -280,17 +254,71 @@ def create_app(
         experience_blocked = {job.id for job in all_jobs if requires_prior_work_experience(job)}
         candidate_pool = (visible_pool if relevance == "all" else
                           [job for job in visible_pool if job.id not in experience_blocked])
-        jobs = _filter_jobs(
+        visible_candidates = _filter_jobs(
             candidate_pool,
             status_filter=selected_statuses,
             company=company,
             query=query,
             relevance=relevance,
-            candidate_eligible_ids=candidate_eligible_ids,
         )
+        counter_candidates = [
+            job for job in domestic_jobs
+            if job.id not in experience_blocked and job.status != "ignored" and job.is_relevant
+        ]
+        strict_checks = {}
+
+        def can_pass_strict_feed(job):
+            if not strict_student:
+                return True
+            if job.id not in strict_checks:
+                strict_checks[job.id] = (
+                    job.id not in experience_blocked
+                    and explicit_computing_student_role(job)
+                    and has_verified_part_time_hours(job)
+                )
+            return strict_checks[job.id]
+
+        needed = {}
+        if active_profile is not None:
+            # Scores are needed only for cards in this view and the domestic
+            # counts. In the strict feed, reject conclusive posting evidence
+            # before performing expensive resume matching. Possible and All
+            # still need scores even when a posting cannot pass the strict feed.
+            needed = {
+                job.id: job for job in counter_candidates
+                if job.id is not None and can_pass_strict_feed(job)
+            }
+            needed.update(
+                (job.id, job) for job in visible_candidates
+                if job.id is not None and (relevance != "relevant" or can_pass_strict_feed(job))
+            )
+            for job_id, job in needed.items():
+                try:
+                    job_matches[job_id] = (
+                        current_match(active_profile, active_resume, job) if active_resume is not None
+                        else match_resume_to_job(active_profile, job)
+                    )
+                except Exception:
+                    # A malformed posting cannot disable matching for every job.
+                    resume_match_failed_ids.add(job_id)
+
+        eligible_ids = None
+        if active_profile is not None or strict_student:
+            eligible_ids = {
+                job_id for job_id, match in job_matches.items()
+                if match.eligible and match.eligibility_status != 'ineligible'
+                and (not strict_student or (
+                    match.eligibility_status == 'student_eligible'
+                    and can_pass_strict_feed(needed[job_id])
+                ))
+            }
         if relevance == 'possible':
-            jobs = [job for job in jobs if job.id in job_matches
+            jobs = [job for job in visible_candidates if job.id in job_matches
                     and job_matches[job.id].eligibility_status == 'potentially_eligible']
+        elif relevance == "relevant" and eligible_ids is not None:
+            jobs = [job for job in visible_candidates if job.id in eligible_ids]
+        else:
+            jobs = visible_candidates
         # IDs are allocated on insertion; discovered_at is refreshed by scans.
         status_priority = {"applied": 0, "new": 1, "reviewed": 2}
         jobs.sort(key=lambda job: (status_priority.get(job.status, 3), -(job.id or 0)))
@@ -298,8 +326,8 @@ def create_app(
 
         def is_candidate_relevant(job: JobPosting) -> bool:
             return job.id not in experience_blocked and job.status != "ignored" and job.is_relevant and (
-                candidate_eligible_ids is None
-                or job.id in candidate_eligible_ids
+                eligible_ids is None
+                or job.id in eligible_ids
             )
 
         dashboard_stats = {
