@@ -67,7 +67,8 @@ def test_low_score_potential_roles_respect_location_and_status(tmp_path, monkeyp
 
     assert shown('/') == {jobs[i].id for i in (0, 1, 2, 7)}
     assert shown('/?relevance=possible') == {jobs[i].id for i in (0, 1, 2)}
-    assert shown('/?location=review') == {jobs[5].id}
+    assert shown('/?location=review') == set()
+    assert shown('/?location=review&relevance=all') == {jobs[5].id}
     assert shown('/?status=ignored') == {jobs[3].id}
     assert shown('/?status=reviewed&status=applied') == {jobs[1].id, jobs[2].id}
     assert [asdict(repo.get_by_id(job.id)) for job in jobs] == before
@@ -75,7 +76,7 @@ def test_low_score_potential_roles_respect_location_and_status(tmp_path, monkeyp
     store.close()
 
 
-def test_strict_student_dashboard_hides_unverified_matches_but_preserves_discoveries(tmp_path, monkeypatch):
+def test_strict_student_dashboard_accepts_missing_hours_and_preserves_discoveries(tmp_path, monkeypatch):
     monkeypatch.delenv('DATABASE_URL', raising=False)
     monkeypatch.setenv('AJOB_STRICT_STUDENT_FEED', '1')
     resume = tmp_path / 'candidate.txt'
@@ -102,6 +103,6 @@ def test_strict_student_dashboard_hides_unverified_matches_but_preserves_discove
                                   notification_recipient_updater=None), base_url='http://127.0.0.1')
     main = client.get('/')
     assert main.status_code == 200 and 'Verified Student Role' in main.text
-    assert 'Unknown Hours Role' not in main.text and 'Experience Required Role' not in main.text
+    assert 'Unknown Hours Role' in main.text and 'Experience Required Role' not in main.text
     all_jobs = client.get('/?relevance=all')
     assert all_jobs.status_code == 200 and all(post.title in all_jobs.text for post in postings)

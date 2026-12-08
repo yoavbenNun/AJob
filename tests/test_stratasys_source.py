@@ -113,7 +113,7 @@ def test_storage_refresh_retains_id_manual_status_and_no_duplicates(monkeypatch,
 
 
 @pytest.mark.parametrize("graduation,expected", [
-    ("2027", "ineligible"), ("2028", "potentially_eligible"),
+    ("2027", "potentially_eligible"), ("2028", "potentially_eligible"),
     ("2028-10-31", "student_eligible"), ("2029", "student_eligible"),
 ])
 def test_eligibility_remains_evidence_based(monkeypatch, graduation, expected):

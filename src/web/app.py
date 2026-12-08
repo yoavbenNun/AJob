@@ -37,8 +37,7 @@ from src.applications.service import (
 from src.config_loader import load_companies
 from src.matching.resume_matcher import match_resume_to_job
 from src.matching.eligibility import (
-    explicit_computing_student_role,
-    has_verified_part_time_hours,
+    reviewable_student_feed_candidate,
     requires_prior_work_experience,
 )
 from src.location.commute import classify_job_location, resolve_job_destination
@@ -251,6 +250,7 @@ def create_app(
             "review": location_review_jobs,
         }
         visible_pool = location_pools[location_scope]
+        domestic_ids = {job.id for job in domestic_jobs}
         experience_blocked = {job.id for job in all_jobs if requires_prior_work_experience(job)}
         candidate_pool = (visible_pool if relevance == "all" else
                           [job for job in visible_pool if job.id not in experience_blocked])
@@ -272,9 +272,7 @@ def create_app(
                 return True
             if job.id not in strict_checks:
                 strict_checks[job.id] = (
-                    job.id not in experience_blocked
-                    and explicit_computing_student_role(job)
-                    and has_verified_part_time_hours(job)
+                    job.id in domestic_ids and reviewable_student_feed_candidate(job)
                 )
             return strict_checks[job.id]
 
@@ -306,7 +304,7 @@ def create_app(
         if active_profile is not None or strict_student:
             eligible_ids = {
                 job_id for job_id, match in job_matches.items()
-                if match.eligible and match.eligibility_status != 'ineligible'
+                if job_id in domestic_ids and match.eligible and match.eligibility_status != 'ineligible'
                 and (not strict_student or (
                     match.eligibility_status == 'student_eligible'
                     and can_pass_strict_feed(needed[job_id])
@@ -314,7 +312,8 @@ def create_app(
             }
         if relevance == 'possible':
             jobs = [job for job in visible_candidates if job.id in job_matches
-                    and job_matches[job.id].eligibility_status == 'potentially_eligible']
+                    and job_matches[job.id].eligibility_status == 'potentially_eligible'
+                    and (not strict_student or can_pass_strict_feed(job))]
         elif relevance == "relevant" and eligible_ids is not None:
             jobs = [job for job in visible_candidates if job.id in eligible_ids]
         else:

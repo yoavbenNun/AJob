@@ -77,7 +77,9 @@ def test_source_repair_does_not_relax_candidate_eligibility(monkeypatch):
     monkeypatch.setattr(eligibility, 'datetime', Clock)
     profile = parse_resume_text('Third-year Software Engineering student\nEDUCATION\n'
                                 'B.Sc. Software Engineering, in progress, expected 2027\nSKILLS\nPython')
-    assert eligibility.assess_student_eligibility(profile, job)[0] == 'ineligible'
+    assert eligibility.assess_student_eligibility(profile, job)[0] == 'potentially_eligible'
+    exact_date = parse_resume_text('EDUCATION\nB.Sc. Software Engineering, in progress, expected 2027-12-31')
+    assert eligibility.assess_student_eligibility(exact_date, job)[0] == 'ineligible'
 
 
 @pytest.mark.parametrize('title', ['QA Intern', 'Helpdesk Student', 'Sales Student'])

@@ -241,7 +241,9 @@ def _remaining_studies(clause: str, resume: ResumeProfile, today: date):
     except ValueError:
         return False, 'Graduation date could not be verified against the remaining-study requirement.'
     if latest < required:
-        return True, f'{count} years until graduation required; even the latest possible graduation ({latest.isoformat()}) is too early.'
+        if earliest != latest:
+            return False, f'{count} years until graduation required; confirm the current expected graduation date.'
+        return True, f'{count} years until graduation required; the documented graduation date is too early.'
     if earliest < required:
         return False, f'{count} years until graduation required; graduation year alone cannot establish eligibility.'
     return None
@@ -335,10 +337,28 @@ def has_verified_part_time_hours(job: JobPosting) -> bool:
         body))
 
 
+_FULL_TIME_OR_NO_PART_TIME = re.compile(
+    r"(?m)^\s*(?:(?:time type|employment type|job type)\s*:\s*)?full[-\s]+time[.!]?\s*$"
+    r"|\bfull[-\s]+time\s+(?:position|role|job|internship|only|availability|hours)\b"
+    r"|\b(?:work(?:ing)?|available|availability)\s+(?:on a\s+)?full[-\s]+time\b"
+    r"|\b(?:3[6-9]|[4-9]\d)\s*(?:hours?|hrs?)\s*(?:per|a|/)\s*week\b"
+    r"|\b(?:not available|not offered|not eligible|not permitted|not supported|no)\s+"
+    r"(?:(?:on a|for)\s+)?part[-\s]+time\b"
+    r"|\bpart[-\s]+time\s+(?:(?:work|hours|option|schedule)\s+)?"
+    r"(?:is\s+)?(?:not available|not offered|not allowed|not possible|unavailable)\b"
+    r"|משרה מלאה"
+)
+
+def reviewable_student_feed_candidate(job: JobPosting) -> bool:
+    """A missing schedule is not a bar, but a known full-time schedule is."""
+    evidence = "\n".join((job.title, clean_job_text(job.description), clean_job_text(job.requirements)))
+    return (explicit_computing_student_role(job)
+            and not _FULL_TIME_OR_NO_PART_TIME.search(evidence.casefold())
+            and not requires_prior_work_experience(job))
+
+
 def meets_strict_student_feed(job: JobPosting, status: str) -> bool:
-    """Unknown education or hours belongs in discovery, not recommended matches."""
-    return (status == 'student_eligible' and explicit_computing_student_role(job)
-            and has_verified_part_time_hours(job) and not requires_prior_work_experience(job))
+    return status == 'student_eligible' and reviewable_student_feed_candidate(job)
 
 
 def assess_student_eligibility(resume: ResumeProfile, job: JobPosting) -> tuple[str, tuple[str, ...]]:
