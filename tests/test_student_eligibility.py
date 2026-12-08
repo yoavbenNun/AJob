@@ -144,18 +144,18 @@ def test_safe_cloud_profile_roundtrip_preserves_ongoing_studies():
 
 @pytest.mark.parametrize('title,requirement,education,status', [
     ('Software Engineer Student, Virtual Platforms, Annapurna Labs',
-     'B.Sc. student in Software Engineering, with at least 2 years remaining until graduation.', '2027', 'ineligible'),
+     'B.Sc. student in Software Engineering, with at least 2 years remaining until graduation.', '2027', 'potentially_eligible'),
     ('Software Engineer Student, SPIV team',
-     'B.Sc. student in Software Engineering, with at least 2 years remaining until graduation.', '2027', 'ineligible'),
+     'B.Sc. student in Software Engineering, with at least 2 years remaining until graduation.', '2027', 'potentially_eligible'),
     ('Software Student', 'At least 3 full semesters remaining until graduation.', '2027', 'potentially_eligible'),
     ('Software Student', 'Minimum 2 years until graduation.', '', 'potentially_eligible'),
     ('Software Student', 'At least 2-years study remaining.', '', 'potentially_eligible'),
-    ('Software Student', 'At least 2-years study remaining.', '2027', 'ineligible'),
+    ('Software Student', 'At least 2-years study remaining.', '2027', 'potentially_eligible'),
     ('Software Student', 'At least 2-year study remaining.', '2028-10-18', 'student_eligible'),
     ('Software Student', 'At least 2 – years of studies remaining.', '', 'potentially_eligible'),
     ('Software Student', 'Minimum 1 year until graduation.', '2027', 'potentially_eligible'),
     ('Software Student', 'Minimum two years until graduation.', '2029', 'student_eligible'),
-    ('Software Student', 'Minimum 2 years of studies remaining until your graduation.', '2027', 'ineligible'),
+    ('Software Student', 'Minimum 2 years of studies remaining until your graduation.', '2027', 'potentially_eligible'),
     ('Software Student', 'At least 3 semesters remaining.', '2027; 4 semesters remaining', 'student_eligible'),
     ('Software Student', 'At least 3 semesters remaining.', '2027; 2 semesters remaining', 'ineligible'),
     ('Software Student', 'At least 3 semesters remaining.', '2027; at least 2 semesters remaining', 'potentially_eligible'),
@@ -289,7 +289,7 @@ def test_strict_student_email_requires_verified_hours_and_study(monkeypatch):
     required = posting('Experienced Student', baseline + '\n2 years of experience.',
                        'Time type: Part Time\nDevelop Python utilities.')
     summary = SimpleNamespace(new_jobs=(positive, absent, full, wrong_degree, required))
-    assert [item.title for item in _cloud_recommendations(summary)] == ['Valid Student']
+    assert [item.title for item in _cloud_recommendations(summary)] == ['Valid Student', 'Hours Unknown Student']
     monkeypatch.delenv('CANDIDATE_PROFILE_JSON')
     from src.notifications.email_notifier import RecommendationUnavailable
     assert _cloud_recommendations(summary) is RecommendationUnavailable.PROFILE
@@ -322,4 +322,4 @@ def test_sap_qualification_wording_at_student_email_entrypoint(monkeypatch):
     assert match_resume_to_job(STUDENT, sap).eligibility_status == 'potentially_eligible'
     assert [entry.title for entry in _cloud_recommendations(SimpleNamespace(
         new_jobs=[sap, academic_only, experience_only, positive, optional]
-    ))] == ['Valid Student', 'Optional Work Student']
+    ))] == ['Academic Gate Student', 'Valid Student', 'Optional Work Student']

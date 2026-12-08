@@ -20,7 +20,7 @@ from src.location.commute import (
     resolve_job_destination,
 )
 from src.matching.resume_matcher import match_resume_to_job
-from src.matching.eligibility import meets_strict_student_feed, requires_prior_work_experience
+from src.matching.eligibility import reviewable_student_feed_candidate, requires_prior_work_experience
 from src.notifications.email_notifier import (
     EmailJobRecommendation,
     RecommendationUnavailable,
@@ -593,9 +593,7 @@ def _cloud_recommendations(
         metrics["candidate_ineligible"] += int(not result.eligible)
         metrics["location_blocked"] += int(not location.eligible)
         metrics["location_unknown"] += int(not location.eligible and location.status == "unknown")
-        if not overall_eligible or (strict_student and not meets_strict_student_feed(
-            job, result.eligibility_status
-        )):
+        if not overall_eligible or (strict_student and not reviewable_student_feed_candidate(job)):
             continue
         recommendations.append(
             EmailJobRecommendation(

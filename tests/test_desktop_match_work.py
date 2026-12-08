@@ -51,12 +51,12 @@ def test_desktop_scores_only_cards_and_domestic_counter_candidates(tmp_path, mon
     ), base_url="http://127.0.0.1")
     response = client.get("/", params={"status": "new"})
     assert response.status_code == 200
-    assert [j.title for j in response.context["jobs"]] == ["Verified Student Role"]
+    assert [j.title for j in response.context["jobs"]] == ["Unknown Hours", "Verified Student Role"]
     assert response.context["dashboard_stats"] == {
-        "relevant": 2, "new": 1, "reviewed": 0, "applied": 1,
+        "relevant": 3, "new": 2, "reviewed": 0, "applied": 1,
     }
     assert calls == {"Verified Student Role": 1, "Second Student Role": 1,
-                     "Confirm remaining studies": 1}
+                     "Confirm remaining studies": 1, "Unknown Hours": 1}
 
     response = client.get("/", params={"relevance": "possible"})
     assert [j.title for j in response.context["jobs"]] == ["Confirm remaining studies"]
