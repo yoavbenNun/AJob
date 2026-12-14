@@ -85,15 +85,10 @@
       <a class="stat-card stat-card-link{% if relevance == stage %} stat-card--accent{% endif %}"{% if relevance == stage %} aria-current="page"{% endif %} href="/?relevance={{ stage }}{{ scope_suffix }}#opportunities" data-triage-target="{{ stage }}"><span>{{ label }}</span><strong>{{ dashboard_stats[stage] }}</strong><small>{{ {'relevant':'Israel and remote','possible':'Check eligibility','reviewed':'Decisions in progress','applied':'Applications tracked'}[stage] }}</small></a>
       {% endfor %}
       {% else %}
-      {% set active_card = '' %}
-      {% if relevance == 'relevant' and not selected_statuses %}{% set active_card = 'relevant' %}
-      {% elif relevance == 'relevant' and selected_statuses|join(',') == 'new' %}{% set active_card = 'new' %}
-      {% elif relevance == 'all' and selected_statuses|join(',') in ['reviewed', 'applied'] %}{% set active_card = selected_statuses[0] %}
-      {% endif %}
-      <a class="stat-card stat-card-link{% if active_card == 'relevant' %} stat-card--accent{% endif %}"{% if active_card == 'relevant' %} aria-current="page"{% endif %} href="/?relevance=relevant#opportunities"><span>Relevant roles</span><strong>{{ dashboard_stats.relevant }}</strong><small>Israel and remote</small></a>
-      <a class="stat-card stat-card-link{% if active_card == 'new' %} stat-card--accent{% endif %}"{% if active_card == 'new' %} aria-current="page"{% endif %} href="/?relevance=relevant&amp;status=new#opportunities" aria-label="Review {{ dashboard_stats.new }} new opportunities"><span>Needs review</span><strong>{{ dashboard_stats.new }}</strong><span class="stat-action">Review new <span aria-hidden="true">→</span></span></a>
-      <a class="stat-card stat-card-link{% if active_card == 'reviewed' %} stat-card--accent{% endif %}"{% if active_card == 'reviewed' %} aria-current="page"{% endif %} href="/?relevance=all&amp;status=reviewed#opportunities"><span>Reviewed</span><strong>{{ dashboard_stats.reviewed }}</strong><small>Decisions in progress</small></a>
-      <a class="stat-card stat-card-link{% if active_card == 'applied' %} stat-card--accent{% endif %}"{% if active_card == 'applied' %} aria-current="page"{% endif %} href="/?relevance=all&amp;status=applied#opportunities"><span>Applied</span><strong>{{ dashboard_stats.applied }}</strong><small>Applications tracked</small></a>
+      <div class="stat-card"><span>Relevant roles</span><strong>{{ dashboard_stats.relevant }}</strong><small>Israel and remote</small></div>
+      <a class="stat-card stat-card--accent stat-card-link" href="/?status=new#opportunities" aria-label="Review {{ dashboard_stats.new }} new opportunities"><span>Needs review</span><strong>{{ dashboard_stats.new }}</strong><span class="stat-action">Review new <span aria-hidden="true">→</span></span></a>
+      <div class="stat-card"><span>Reviewed</span><strong>{{ dashboard_stats.reviewed }}</strong><small>Decisions in progress</small></div>
+      <div class="stat-card"><span>Applied</span><strong>{{ dashboard_stats.applied }}</strong><small>Applications tracked</small></div>
       {% endif %}
     </section>
     {% if updated and not desktop_triage %}<p class="notice" role="status">Job status updated.</p>{% endif %}
@@ -106,15 +101,9 @@
       {% if not desktop_triage %}<form class="filters" method="get" aria-label="Filter jobs">
         <div class="search-bar"><label class="search-field">Search roles<input name="query" value="{{ query }}" placeholder="Title, company, or location"></label><button type="submit" class="search-submit">Search</button></div>
         <details class="advanced-filters" open><summary>Filters <span class="filter-toggle-hint">Status, company &amp; more</span></summary><div class="filter-controls">
-        {% if not desktop_triage %}
         <div class="status-filter"><span id="status-filter-label">Status</span><details class="status-picker"><summary aria-labelledby="status-filter-label status-selection"><span id="status-selection">{% if selected_statuses %}{% for item in selected_statuses %}{{ item|status_label }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}All active statuses{% endif %}</span></summary><fieldset><legend class="sr-only">Select job statuses</legend>{% for item in statuses %}<label><input type="checkbox" name="status" value="{{ item }}" {% if item in selected_statuses %}checked{% endif %}>{{ item|status_label }}</label>{% endfor %}<p>Choose any, then Apply filters.</p></fieldset></details></div>
-        {% endif %}
         <label>Company<select name="company"><option value="">All companies</option>{% for item in companies %}<option value="{{ item }}" {% if item == selected_company %}selected{% endif %}>{{ item }}</option>{% endfor %}</select></label>
-        {% if desktop_triage %}
-        <label>Jobs<select name="relevance">{% for stage,label in triage_labels.items() %}<option value="{{ stage }}" {% if relevance == stage %}selected{% endif %}>{{ label }}</option>{% endfor %}<option value="all" {% if relevance == 'all' %}selected{% endif %}>All discoveries</option></select></label>
-        {% else %}
         <label>Jobs<select name="relevance"><option value="relevant" {% if relevance == 'relevant' %}selected{% endif %}>{% if strict_student_feed %}Verified part-time student matches{% else %}Student + possible matches, 30%+{% endif %}</option><option value="possible" {% if relevance == 'possible' %}selected{% endif %}>Possible Matches — review eligibility</option><option value="all" {% if relevance == 'all' %}selected{% endif %}>All discoveries</option></select></label>
-        {% endif %}
         <label>Location<select name="location"><option value="israel" {% if location_scope == 'israel' %}selected{% endif %}>Israel + unrestricted remote</option><option value="review" {% if location_scope == 'review' %}selected{% endif %}>Unknown location</option><option value="all" {% if location_scope == 'all' %}selected{% endif %}>All locations</option></select></label>
         <button type="submit">Apply filters</button>
         </div></details>
@@ -123,7 +112,7 @@
         {% if query %}<span>Search: {{ query }}</span>{% endif %}
         {% for item in selected_statuses %}<span>{{ item|status_label }}</span>{% endfor %}
         {% if selected_company %}<span>{{ selected_company }}</span>{% endif %}
-        <span>{% if desktop_triage %}{{ triage_labels.get(relevance, 'All discoveries') }}{% elif relevance == 'all' %}All discoveries{% elif relevance == 'possible' %}Possible matches{% elif strict_student_feed %}Verified part-time student matches{% else %}Student + possible · 30%+{% endif %}</span>
+        <span>{% if relevance == 'all' %}All discoveries{% elif relevance == 'possible' %}Possible matches{% elif strict_student_feed %}Verified part-time student matches{% else %}Student + possible · 30%+{% endif %}</span>
         <span>{% if location_scope == 'all' %}All locations{% elif location_scope == 'review' %}Unknown location — review{% else %}Israel + remote{% endif %}</span>
       </div><a class="filter-reset" href="/">Reset filters</a></div>{% endif %}
       {% if jobs %}
