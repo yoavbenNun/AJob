@@ -5,7 +5,9 @@
 AJob helps an early-career software developer turn scattered career pages into a
 reviewable opportunity inbox. It is a working personal tool built by a third-year
 software engineering student: cloud workers discover jobs, while a local dashboard
-keeps resume analysis and application preparation on the user's computer.
+keeps resume analysis and application preparation on the user's computer. A
+separate, private iPhone dashboard lets the owner review opportunities away
+from the desk while the Windows host is running.
 
 ## Why I built it
 
@@ -24,10 +26,32 @@ They are demonstrations, not live search results or performance measurements.
 | --- | --- |
 | ![Fictional job detail](docs/images/job-detail.png) | ![Fictional resume match](docs/images/resume-match.png) |
 
-<details>
-<summary>Mobile layout</summary>
-<img src="docs/images/mobile.png" alt="Mobile dashboard with fictional data" width="320">
-</details>
+### Private iPhone dashboard
+
+A dedicated, touch-friendly web interface, opened from the iPhone Home Screen.
+**Matches**, **Possible**, and **All discoveries** separate strong student
+matches, roles worth checking, and the wider feed. Job details surface the
+description and requirements, with links to the original posting and a LinkedIn
+people search. The owner can update application status and manually move jobs
+between views. The interface supports swipe navigation and light/dark themes.
+
+<table>
+  <tr><th>Matches and filters</th><th>Job details and status</th></tr>
+  <tr>
+    <td><img src="docs/images/iphone-dashboard.png" width="320" alt="AJob iPhone dashboard with fictional student engineering roles"></td>
+    <td><img src="docs/images/iphone-job-detail.png" width="320" alt="AJob iPhone job detail showing fictional requirements and an application status control"></td>
+  </tr>
+</table>
+
+The screenshots show the working interface at an iPhone-sized viewport with
+fictional data. This is a private Windows-hosted deployment, not an App Store
+app or a public demo. A clean checkout runs the documented desktop dashboard;
+the complete private mobile runtime is not bundled in this repository.
+
+The phone connects over **private Tailscale Serve HTTPS** (not Funnel). The
+mobile web service runs on the Windows host; it reads the shared job store and
+uses the local candidate profile to evaluate jobs. The raw resume is not sent
+to the phone, and the dashboard is unavailable when the host is offline.
 
 ## What it does
 
