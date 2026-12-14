@@ -1,0 +1,111 @@
+  .triage-grip {
+  display: inline-grid; place-items: center; flex: 0 0 30px; height: 28px;
+  color: #46637a; background: transparent; border: 0; cursor: grab;
+  font: 700 1.25rem/1 system-ui, sans-serif; letter-spacing: .03em;
+  user-select: none; transition: color .15s ease, transform .15s ease;
+}
+.triage-grip:hover { color: #0d475b; transform: scale(1.12); }
+.triage-grip:active { cursor: grabbing; }
+.triage-drag-preview {
+  position: fixed; top: 0; left: 0; z-index: 100; pointer-events: none;
+  max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: .52rem .75rem; border: 1px solid #b7ccd7; border-radius: 9px;
+  color: #1b3853; font: 650 .8rem system-ui,sans-serif; background: #f0f7fa;
+  box-shadow: 0 4px 12px #123d5929;
+}
+.triage-dismiss { border: 0; border-radius: 6px; padding: .28rem .48rem;
+  background: transparent; color: #64768a; font-size: .73rem; cursor: pointer; }
+.triage-dismiss:hover, .triage-dismiss:focus-visible { background: #f3eeec; color: #843c38; }
+.desktop-all-discoveries { margin-inline-start: .7rem; font-size: .76rem; }
+.job-card[hidden], .triage-feedback[hidden], .triage-feedback [hidden] { display: none !important; }
+article.job-card.triage-dragging { opacity: .64; cursor: grabbing; }
+a.stat-card.triage-target {
+  border-color: transparent;
+  background: linear-gradient(145deg, #ffffffdf, #f3f9f9e8);
+  box-shadow: inset 0 1px 0 #fff, 0 6px 18px #1a415c15;
+  backdrop-filter: blur(14px) saturate(120%);
+  transform: translateY(0);
+}
+a.stat-card.stat-card--accent.triage-target {
+  background: linear-gradient(145deg, #1b4461, #236c73);
+  box-shadow: inset 0 1px 2px #ffffff26, 0 7px 19px #16404f28;
+}
+a.stat-card.triage-over {
+  background: linear-gradient(145deg, #fffffff7, #e0f3f3f2);
+  box-shadow: inset 0 1px 1px #fff, 0 9px 20px #1b526a26, 0 18px 34px #32708823;
+  transform: translateY(-3px);
+}
+a.stat-card.stat-card--accent.triage-over {
+  background: linear-gradient(145deg, #204965, #2b7a7e);
+  box-shadow: inset 0 1px 2px #ffffff55, 0 9px 20px #19445c48, 0 18px 34px #3270882e;
+}
+@media (prefers-reduced-motion: reduce) {
+  .triage-grip, a.stat-card.triage-target { transition: none; }
+}
+.triage-feedback { position: fixed; right: 1rem; bottom: 1rem; z-index: 50;
+  max-width: min(90vw, 420px); padding: 1rem; background: #fff; color: #1b3853;
+  border: 1px solid #b7ccd7; border-radius: 10px; box-shadow: 0 4px 20px #0002; }
+.stats-grid:has(.triage-target) { position: sticky; top: .55rem; z-index: 21; }
+
+.triage-feedback button { margin-inline-start: .6rem; }
+
+.dashboard-shell .hero-actions--corner {
+  align-self: end; justify-self: end; justify-content: flex-end; width: auto;
+}
+.dashboard-shell .hero-actions--corner .sources-menu { flex: none; width: auto; }
+.dashboard-shell .hero-actions--corner .sources-button--glass {
+  display: inline-flex; align-items: center; gap: .48rem; width: auto; min-height: 34px;
+  padding: .46rem .72rem; border: 1px solid #e0f4ff24; border-radius: 999px;
+  background: linear-gradient(155deg,#d9fcff20,#d9fcff0b); color: #e5f6fa;
+  font: 650 .74rem/1 system-ui, sans-serif; cursor: pointer;
+  box-shadow: inset 0 1px 0 #f1fdff20,0 3px 10px #081f302b;
+  backdrop-filter: blur(10px);
+  transition: background .16s ease, box-shadow .16s ease;
+}
+.dashboard-shell .sources-button--glass::before {
+  content: ""; width: .38rem; height: .38rem; border-radius: 50%;
+  background: #82e6d2; box-shadow: 0 0 8px #8be8d375;
+}
+.dashboard-shell .sources-button--glass::after {
+  content: ""; width: .36rem; height: .36rem; margin-left: .08rem;
+  border: solid #cfebf0; border-width: 0 1px 1px 0; transform: translateY(-1px) rotate(45deg);
+}
+.dashboard-shell .sources-button--glass:hover { background: #daffff2d; }
+.dashboard-shell .sources-button--glass:focus-visible { outline: 2px solid #9cebdc; outline-offset: 3px; }
+
+/* Card shortcuts are separate from moving or reviewing a role. */
+.desktop-card-shortcuts {
+  display: flex; justify-content: flex-end; align-items: center;
+  margin: .25rem 0 -.17rem;
+}
+.dashboard-shell a.desktop-card-linkedin {
+  display: inline-grid; place-items: center; flex: none;
+  inline-size: 2.375rem; block-size: 2.375rem; border-radius: 50%; transform: translate(4px, -4px);
+  border: 1px solid #ffffffd9; color: #166676;
+  background: #e8f6f6b8; backdrop-filter: blur(9px);
+  box-shadow: 0 2px 8px #265b6c1a, inset 0 1px 0 #fff;
+  transition: background-color .15s ease, color .15s ease;
+}
+.dashboard-shell a.desktop-card-linkedin svg { width: 19px; height: 19px; }
+.dashboard-shell a.desktop-card-linkedin:hover { background: #d1eeee; color: #0d4d5a; }
+.dashboard-shell a.desktop-card-original {
+  color: #276273; display: inline-flex; align-items: center; min-height: 36px;
+  font-size: .78rem; font-weight: 650; line-height: 1.2;
+  text-decoration: underline; text-underline-offset: .2em;
+}
+.dashboard-shell a.desktop-card-original:hover { color: #163c54; text-decoration-thickness: 1.5px; }
+.dashboard-shell :is(a.desktop-card-original, a.desktop-card-linkedin):focus-visible {
+  outline: 2px solid #327e8d; outline-offset: 3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-shell a.desktop-card-linkedin { transition: none; }
+}
+
+.dashboard-shell .desktop-card-shortcuts { margin-top: auto; padding-top: .3rem; }
+.dashboard-shell .desktop-card-shortcuts + .job-card__actions { margin-top: .48rem; padding-top: .5rem; }
+
+.dashboard-shell #opportunities.results-panel { background-image: radial-gradient(ellipse at 5% 0%, #d8f2eea8, transparent 55%),
+    radial-gradient(ellipse at 96% 0%, #e7f2fc9c, transparent 54%); background-size: 100% min(36rem, 100%); background-repeat: no-repeat; }
+
+.job-card.triage-saving { opacity: .72; }
+#desktop-empty-results[hidden] { display: none !important; }

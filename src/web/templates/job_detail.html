@@ -8,27 +8,62 @@
   <title>{{ job.title }} · AJob</title>
   <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}?v=20261015-7">
   <link rel="stylesheet" href="{{ url_for('static', path='workspace.css') }}?v=20261111-v31">
+  {% if desktop_triage %}<link rel="stylesheet" href="{{ url_for('static', path='desktop-posting.css') }}?v=7">{% endif %}
+  {% if desktop_triage %}
+  <link rel="stylesheet" href="{{ url_for('static', path='desktop-status.css') }}?v=1">
+  <script src="{{ url_for('static', path='desktop-status.js') }}?v=2" defer></script>
+  {% endif %}
 </head>
 <body>
   <a class="skip-link" href="#job-content">Skip to job details</a>
-  <main class="page-shell detail-shell">
+  <main class="page-shell detail-shell{% if desktop_triage %} detail-shell--glass-actions{% endif %}">
     <header class="app-bar detail-app-bar"><a class="brand" href="/" aria-label="AJob home"><span class="brand-mark" aria-hidden="true"><span class="brand-glyph">A</span><span class="brand-spark">✦</span></span><span class="brand-lockup"><span class="brand-name">A<span>Job</span></span><span class="brand-tagline">AI career agent</span></span></a><div class="system-state"><span class="system-dot" aria-hidden="true"></span>Private workspace</div></header>
-    <a class="back-link" href="/"><span class="back-link__icon" aria-hidden="true">←</span><span>All opportunities</span></a>
+    <a class="back-link" href="/">{% if desktop_triage %}<svg class="detail-back-chevron" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 10H5m4.2-4.2L5 10l4.2 4.2"/></svg>{% else %}<span class="back-link__icon" aria-hidden="true">←</span>{% endif %}<span>All opportunities</span></a>
     <section class="detail-hero detail-hero--v3" id="job-content" tabindex="-1" aria-labelledby="job-title">
       <div class="detail-company-mark"><img src="{{ url_for('static', path='logos/' ~ company_logos.get(job.company|lower, 'company-generic.svg')) }}" alt="" aria-hidden="true"></div>
-      <div class="detail-hero__copy"><p class="eyebrow">{{ job.company }}</p><h1 id="job-title">{{ job.title }}</h1><div class="detail-meta"><span><span aria-hidden="true">●</span>{{ job.location }}</span><span class="status status--{{ job.status }}">{{ job.status|status_label }}</span></div></div>
+      <div class="detail-hero__copy"><p class="eyebrow">{{ job.company }}</p><h1 id="job-title">{{ job.title }}</h1><div class="detail-meta"><span><span aria-hidden="true">●</span>{{ job.location }}</span><span class="status status--{{ job.status }}">{% if desktop_triage %}{{ triage_labels.get(triage_stage, '') }}{% else %}{{ job.status|status_label }}{% endif %}</span></div></div>
       <a class="button job-detail-linkedin" href="{{ contact_search_url }}" target="_blank" rel="noopener noreferrer">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m2-14a3 3 0 0 1 0 6m1 2a4 4 0 0 1 3 4v2"/></svg>
         Find People on LinkedIn
       </a>
-      <div class="job-detail-overview" id="overview">
+      {% if not desktop_triage %}<div class="job-detail-overview" id="overview">
         {% if role_summary %}<p class="role-summary">{{ role_summary }}</p>{% endif %}
         {% if role_duties %}<details class="role-duties"><summary><span class="role-duties-preview">{{ role_duties|join(' · ') }}</span><span class="role-duties-toggle">View all responsibilities</span></summary><ul>{% for duty in role_duties %}<li>{{ duty }}</li>{% endfor %}</ul></details>{% elif not role_summary %}<p class="role-summary">Not enough information to summarize this role.</p>{% endif %}
         {% if requirement_highlights %}<p class="job-detail-highlights"><strong>Qualification highlights:</strong> {{ requirement_highlights|join(' · ') }}</p>{% endif %}
       </div>
-      <div class="detail-toolbar"><a class="button secondary" href="{{ job.job_url }}" target="_blank" rel="noopener noreferrer">Open original posting <span aria-hidden="true">↗</span></a><form class="status-form" method="post" action="/jobs/{{ job.id }}/status"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label>Application status<select name="status">{% for item in statuses %}<option value="{{ item }}" {% if item == job.status %}selected{% endif %}>{{ item|status_label }}</option>{% endfor %}</select></label><button type="submit">Save status</button></form></div>
-      {% if updated %}<p class="notice job-detail-updated" role="status">Job status updated.</p>{% endif %}
+      {% endif %}<div class="detail-toolbar"><a class="button secondary{% if desktop_triage %} detail-glass-original{% endif %}" href="{{ job.job_url }}" target="_blank" rel="noopener noreferrer">Open original posting{% if not desktop_triage %} <span aria-hidden="true">↗</span>{% endif %}</a>{% if desktop_triage %}
+      <form class="detail-stage-form" method="post" action="/jobs/{{ job.id }}/status">
+        <input type="hidden" name="return_to" value="detail">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="expected_status" value="{{ job.status }}">
+        <div class="detail-stage-group" role="group" aria-label="Application status">
+        {% for stage,label in triage_labels.items() %}
+          <button class="detail-stage-button" type="submit" name="status" value="{{ stage }}" aria-pressed="{{ 'true' if stage == triage_stage else 'false' }}"{% if stage == triage_stage %} disabled{% endif %}>{{ label }}</button>
+        {% endfor %}
+        </div>
+      </form><p class="desktop-status-error" role="alert" hidden></p>
+      {% else %}<form class="status-form" method="post" action="/jobs/{{ job.id }}/status"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label>Application status{% if desktop_triage %}<input type="hidden" name="expected_status" value="{{ job.status }}"><select name="status" required>{% if not triage_stage %}<option value="" selected disabled>Choose status</option>{% endif %}{% for stage,label in triage_labels.items() %}<option value="{{ stage }}" {% if stage == triage_stage %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>{% else %}<select name="status">{% for item in statuses %}<option value="{{ item }}" {% if item == job.status %}selected{% endif %}>{{ item|status_label }}</option>{% endfor %}</select>{% endif %}</label><button type="submit">Save status</button></form>{% endif %}</div>
+      {% if updated and not desktop_triage %}<p class="notice job-detail-updated" role="status">Job status updated.</p>{% endif %}
     </section>
+    {% if desktop_triage %}<div class="desktop-posting-sections">
+  {% if job.description %}
+  <section class="content-section desktop-posting-section">
+    <h2>Description</h2>
+    {% if posting_preview and posting_preview.description %}<p class="brief-description" dir="auto">{{ posting_preview.description }}</p>{% else %}<p>No reliable short description was available.</p>{% endif %}
+    <details class="detail-full"><summary>Full description</summary><p class="description" dir="auto">{{ job.description }}</p></details>
+  </section>
+  {% endif %}
+  {% if job.requirements or (posting_preview and (posting_preview.required or posting_preview.preferred)) %}
+  <section class="content-section desktop-posting-section">
+    <h2>Requirements</h2>
+    {% if posting_preview and posting_preview.required %}<ul class="brief-criteria">{% for criterion in posting_preview.required %}<li dir="auto">{{ criterion }}</li>{% endfor %}</ul>{% endif %}
+    {% if posting_preview and posting_preview.preferred %}<h3>Preferred</h3><ul class="brief-criteria">{% for criterion in posting_preview.preferred %}<li dir="auto">{{ criterion }}</li>{% endfor %}</ul>{% endif %}
+    {% if not posting_preview or not (posting_preview.required or posting_preview.preferred) %}<p>See the original requirements below.</p>{% endif %}
+    {% if job.requirements %}<details class="detail-full"><summary>Full requirements</summary><p class="description" dir="auto">{{ job.requirements }}</p></details>{% endif %}
+  </section>
+  {% endif %}
+  {% if not job.description and not job.requirements %}<section class="content-section desktop-posting-section"><h2>Posting details</h2><p>No description or requirements were saved for this role.</p></section>{% endif %}
+    </div>{% endif %}
     {% if not cloud_mode %}
     <details class="content-section collapsible-section" id="resume-match"><summary><span class="section-summary"><h2>Resume match</h2><small>{% if tailoring_proposal %}Review suggested changes{% elif match_error or tailoring_error %}Review message{% elif tailored_resume_names %}Approved files created{% elif match_result and match_supported %}{{ match_result.score }}/100{% if not match_result.eligible %} · Review eligibility{% endif %}{% elif match_result %}Insufficient evidence{% else %}Not calculated{% endif %}</small></span></summary><div class="collapsible-section__body">
       <div class="section-lead"><div><strong>Using your active resume</strong><span>Processed locally on this computer</span></div><span class="privacy-pill">Private</span></div>
@@ -66,5 +101,6 @@
     {% else %}<p class="notice">Personal resume matching and application files stay on your desktop. This workspace shows collected job information and your saved status.</p>{% endif %}
   </main>
   <script src="{{ url_for('static', path='ui.js') }}?v=20261015-1" defer></script>
+{% if desktop_triage %}{% include '_desktop_status_toast.html' %}{% endif %}
 </body>
 </html>
