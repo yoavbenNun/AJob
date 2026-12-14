@@ -7,8 +7,9 @@ repository factory and matching remains in its existing domain service.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode, urlsplit
 import hashlib
 import hmac
 import json
@@ -21,11 +22,12 @@ import threading
 from datetime import date, datetime, timezone
 
 from fastapi import FastAPI, HTTPException, Query, Request, status
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from src.web.security import LocalSecurityMiddleware
+from src.web.posting_preview import summarize_mobile_job as summarize_posting
 
 from src.applications.service import (
     ApplicationPackagePreview,
@@ -187,6 +189,85 @@ def create_app(
             "strict_student_feed": strict_student,
         }
 
+    def private_dashboard_views():
+        # The iPhone dashboard is the only writer. Its replace is atomic.
+        # Read each request so manual moves appear on desktop without a restart.
+        sidecar = project_root.parent.parent / "private-mobile-stage-v1" / "manual-job-views.json"
+        try:
+            with sidecar.open("rb") as source:
+                raw = source.read(200_001)
+            if len(raw) > 200_000:
+                return {}
+            values = json.loads(raw)
+            if not isinstance(values, dict) or len(values) > 5_000:
+                return {}
+            if any(not re.fullmatch(r"[1-9][0-9]{0,17}", k, re.ASCII)
+                   or not isinstance(v, str) or v not in ("matches", "possible", "all")
+                   for k, v in values.items()):
+                return {}
+            return {int(k): v for k, v in values.items()}
+        except (OSError, ValueError, RecursionError):
+            return {}
+
+    triage_enabled = not cloud_services and strict_student
+    triage_labels = {"relevant": "Relevant roles", "possible": "Needs review",
+                     "reviewed": "Reviewed", "applied": "Applied"}
+    triage_db = notes_path.parent / "desktop_job_triage.db" if triage_enabled else None
+
+    def triage_connect():
+        connection = sqlite3.connect(triage_db, timeout=5)
+        try:
+            connection.execute("""CREATE TABLE IF NOT EXISTS desktop_triage (
+                job_id INTEGER PRIMARY KEY, stage TEXT NOT NULL CHECK(stage IN ('relevant','possible')),
+                phone_stage TEXT)""")
+        except BaseException:
+            connection.close()
+            raise
+        return connection
+
+    def triage_choices(phone):
+        if not triage_db.is_file():
+            return {}
+        with closing(triage_connect()) as connection:
+            return {job_id: stage for job_id, stage, phone_stage in
+                    connection.execute("SELECT job_id, stage, phone_stage FROM desktop_triage")
+                    if phone.get(job_id) == phone_stage}
+
+    def triage_stage(job, manual, choice, result, candidate):
+        if job.status in ("reviewed", "applied"):
+            return job.status
+        if job.status != "new":
+            return None
+        if choice:
+            return choice
+        if manual is not None:
+            return {"matches": "relevant", "possible": "possible"}.get(manual)
+        if candidate and result is not None and result.eligible:
+            return {"student_eligible": "relevant", "potentially_eligible": "possible"}.get(result.eligibility_status)
+        return None
+
+    def detail_stage(job):
+        phone = private_dashboard_views()
+        choice = triage_choices(phone).get(job.id)
+        manual = phone.get(job.id)
+        if job.status != "new" or choice or manual is not None:
+            return triage_stage(job, manual, choice, None, False)
+        destination = resolve_job_destination(job.location, job.description)
+        if not (job.is_relevant and classify_job_location(destination).eligible
+                and reviewable_student_feed_candidate(job)):
+            return None
+        resume = get_active_resume(allowed_resume_root)
+        if resume is None:
+            return None
+        try:
+            return triage_stage(job, None, None, current_match(parse_resume(resume), resume, job), True)
+        except (ValueError, OSError):
+            return None
+
+    app.state.desktop_triage = triage_enabled
+    app.state.desktop_triage_labels = triage_labels
+    app.state.desktop_triage_stage = detail_stage if triage_enabled else None
+
     @app.get("/", response_class=HTMLResponse)
     def dashboard(
         request: Request,
@@ -206,7 +287,10 @@ def create_app(
             for value in request.query_params.getlist("status") if value and value != "all"))
         if any(value not in JOB_STATUSES for value in selected_statuses):
             raise HTTPException(status_code=400, detail="Unknown job status")
-        if relevance not in {"all", "relevant", "possible"}:
+        allowed_views = {"all", "relevant", "possible"}
+        if triage_enabled:
+            allowed_views.update(("reviewed", "applied"))
+        if relevance not in allowed_views:
             raise HTTPException(status_code=400, detail="Unknown relevance filter")
         if location_scope not in {"all", "israel", "review"}:
             raise HTTPException(status_code=400, detail="Unknown location filter")
@@ -286,6 +370,12 @@ def create_app(
                 job.id: job for job in counter_candidates
                 if job.id is not None and can_pass_strict_feed(job)
             }
+            if strict_student and not cloud_services:
+                needed.update(
+                    (job.id, job) for job in domestic_jobs
+                    if job.id is not None and job.is_relevant and job.status != "ignored"
+                    and can_pass_strict_feed(job)
+                )
             needed.update(
                 (job.id, job) for job in visible_candidates
                 if job.id is not None and (relevance != "relevant" or can_pass_strict_feed(job))
@@ -310,7 +400,25 @@ def create_app(
                     and can_pass_strict_feed(needed[job_id])
                 ))
             }
-        if relevance == 'possible':
+        # The private local dashboard follows the same Matches/Possible rules
+        # as the iPhone. Do not change the hosted dashboard or scanner behavior.
+        local_parity = not cloud_services and strict_student
+        buckets = {}
+        if local_parity:
+            overrides = private_dashboard_views()
+            choices = triage_choices(overrides)
+            buckets = {
+                job.id: triage_stage(
+                    job, overrides.get(job.id), choices.get(job.id), job_matches.get(job.id),
+                    job.id in domestic_ids and job.is_relevant and can_pass_strict_feed(job),
+                )
+                for job in visible_pool
+            }
+            active = [job for job in visible_pool if job.status not in {"ignored", "rejected"}]
+            jobs = [job for job in _filter_jobs(
+                active, status_filter=selected_statuses, company=company, query=query, relevance="all",
+            ) if relevance == "all" or buckets[job.id] == relevance]
+        elif relevance == 'possible':
             jobs = [job for job in visible_candidates if job.id in job_matches
                     and job_matches[job.id].eligibility_status == 'potentially_eligible'
                     and (not strict_student or can_pass_strict_feed(job))]
@@ -324,6 +432,8 @@ def create_app(
         companies = sorted({job.company for job in visible_pool}, key=str.casefold)
 
         def is_candidate_relevant(job: JobPosting) -> bool:
+            if local_parity:
+                return buckets.get(job.id) == "relevant"
             return job.id not in experience_blocked and job.status != "ignored" and job.is_relevant and (
                 eligible_ids is None
                 or job.id in eligible_ids
@@ -338,6 +448,12 @@ def create_app(
             "reviewed": sum(job.status == "reviewed" for job in domestic_jobs),
             "applied": sum(job.status == "applied" for job in domestic_jobs),
         }
+        if triage_enabled:
+            dashboard_stats = {
+                stage: sum(bucket == stage for bucket in buckets.values())
+                for stage in triage_labels
+            }
+            dashboard_stats["new"] = dashboard_stats["possible"]
         resume_errors = {
             "disabled": "Resume updates require RESUME_DIRECTORY.",
             "invalid": "The resume could not be saved. Choose a valid PDF or DOCX up to 10 MB.",
@@ -360,6 +476,13 @@ def create_app(
                 "location_scope": location_scope,
                 "updated": updated,
                 "dashboard_stats": dashboard_stats,
+                "desktop_triage": triage_enabled,
+                "triage_labels": triage_labels,
+                "triage_buckets": buckets,
+                "desktop_card_links": {
+                    job.id: (_external_job_link(job.job_url), _linkedin_people_url(job))
+                    for job in jobs
+                } if triage_enabled else {},
                 "csrf_token": request_csrf(request),
                 "cloud_mode": cloud_services is not None,
                 "resume_upload_enabled": allowed_resume_root is not None,
@@ -778,6 +901,37 @@ def create_app(
         form = parse_qs((await request.body()).decode("utf-8"), keep_blank_values=True)
         _validate_csrf(form, request_csrf(request))
         requested_status = form.get("status", [""])[0]
+        if triage_enabled:
+            if requested_status not in triage_labels:
+                raise HTTPException(status_code=400, detail="Unknown dashboard status")
+            expected = form.get("expected_status", [""])[0]
+            if expected not in JOB_STATUSES:
+                raise HTTPException(status_code=400, detail="Missing current status")
+            target = requested_status if requested_status in ("reviewed", "applied") else "new"
+            with dismissal_lock, closing(triage_connect()) as connection, connection:
+                job = _get_job_or_404(repository, job_id)
+                if job.status != expected:
+                    raise HTTPException(status_code=409, detail="This job changed. Refresh and try again.")
+                if target == "new":
+                    phone_stage = private_dashboard_views().get(job_id)
+                    connection.execute(
+                        "INSERT INTO desktop_triage (job_id,stage,phone_stage) VALUES (?,?,?) "
+                        "ON CONFLICT(job_id) DO UPDATE SET stage=excluded.stage, phone_stage=excluded.phone_stage",
+                        (job_id, requested_status, phone_stage),
+                    )
+                else:
+                    connection.execute("DELETE FROM desktop_triage WHERE job_id=?", (job_id,))
+                if repository.update_status(job_id, target, expected_status=expected) is None:
+                    raise HTTPException(status_code=409, detail="This job changed. Refresh and try again.")
+            if request.headers.get("accept") == "application/json":
+                return JSONResponse({"stage": requested_status, "status": target})
+            if form.get("return_to", [""])[0] == "detail":
+                return RedirectResponse(url=f"/jobs/{job_id}?updated=1",
+                                        status_code=status.HTTP_303_SEE_OTHER)
+            destination = resolve_job_destination(job.location, job.description)
+            scope = "" if classify_job_location(destination).eligible else "&location=all"
+            return RedirectResponse(url=f"/?relevance={requested_status}{scope}&updated=1#opportunities",
+                                    status_code=status.HTTP_303_SEE_OTHER)
         if requested_status not in JOB_STATUSES:
             raise HTTPException(status_code=400, detail="Unknown job status")
         if repository.update_status(job_id, requested_status) is None:
@@ -927,15 +1081,29 @@ def _application_response(
     )
 
 
+def _linkedin_people_url(job: JobPosting) -> str:
+    return "https://www.linkedin.com/search/results/people/?" + urlencode(
+        {"keywords": f"{job.company} {job.title}"}
+    )
+
+
+def _external_job_link(value: str) -> str | None:
+    try:
+        parts = urlsplit(value)
+        if parts.scheme in ("https", "http") and parts.hostname and parts.username is None:
+            return value
+    except ValueError:
+        pass
+    return None
+
+
 def _detail_response(request: Request, job: JobPosting, **context: object):
     saved_contacts = context.pop("saved_outreach_contacts", ())
     people = _contact_results(request, job, saved_contacts)
     extracted_requirements = _description_requirements(job.description) if not job.requirements.strip() else {}
     if not job.requirements.strip() and not extracted_requirements:
         extracted_requirements = _prose_requirements(job.description)
-    from urllib.parse import urlencode
-    contact_search_url = 'https://www.linkedin.com/search/results/people/?' + urlencode(
-        {'keywords': f'{job.company} {job.title}'})
+    contact_search_url = _linkedin_people_url(job)
     match = context.get('match_result')
     match_supported = bool(match and match.job_skills and len(job.description.strip()) >= 150
                            and (job.requirements.strip() or extracted_requirements))
@@ -968,6 +1136,12 @@ def _detail_response(request: Request, job: JobPosting, **context: object):
             "contact_search_url": contact_search_url,
             "match_supported": match_supported,
             "statuses": JOB_STATUSES,
+            "desktop_triage": request.app.state.desktop_triage,
+            "posting_preview": (summarize_posting(job.description, job.requirements)
+                                if request.app.state.desktop_triage else None),
+            "triage_labels": request.app.state.desktop_triage_labels,
+            "triage_stage": (request.app.state.desktop_triage_stage(job)
+                             if request.app.state.desktop_triage else None),
             "company_logos": COMPANY_LOGOS,
             "role_summary": role_summary,
             "role_duties": role_duties,

@@ -1,0 +1,25 @@
+/* Fixed notification never moves the contents of the posting. */
+.desktop-status-toast {
+  position: fixed; inset-block-start: 1.25rem; inset-inline-end: 1.25rem;
+  z-index: 120; display: flex; gap: .55rem; align-items: center;
+  padding: .56rem .85rem .56rem .6rem; max-width: calc(100vw - 2.5rem);
+  border: 1px solid rgb(255 255 255 / .76); border-radius: 999px;
+  background: rgb(244 252 250 / .70); backdrop-filter: blur(18px) saturate(138%);
+  box-shadow: 0 8px 28px rgb(24 68 71 / .15), inset 0 1px 0 rgb(255 255 255 / .8);
+  color: #16434b; font-size: .875rem; font-weight: 650; pointer-events: none;
+  animation: ajob-status-toast 1.9s ease both;
+}
+.desktop-status-toast[hidden], .desktop-status-error[hidden] { display: none; }
+.desktop-status-toast__mark {
+  display: grid; place-items: center; width: 1.5rem; height: 1.5rem;
+  flex: none; border-radius: 50%; color: #18744a; background: rgb(105 210 159 / .20);
+}
+.desktop-status-error { color: #9a3434; font-size: .82rem; margin: .35rem 0; }
+@keyframes ajob-status-toast {
+  0% { opacity: 0; transform: translateY(-6px); }
+  9%, 84% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-3px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .desktop-status-toast { animation: none; }
+}
