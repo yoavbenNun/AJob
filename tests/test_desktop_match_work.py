@@ -53,7 +53,7 @@ def test_desktop_scores_only_cards_and_domestic_counter_candidates(tmp_path, mon
     assert response.status_code == 200
     assert [j.title for j in response.context["jobs"]] == ["Unknown Hours", "Verified Student Role"]
     assert response.context["dashboard_stats"] == {
-        "relevant": 3, "new": 2, "reviewed": 0, "applied": 1,
+        "relevant": 2, "possible": 1, "new": 1, "reviewed": 0, "applied": 1,
     }
     assert calls == {"Verified Student Role": 1, "Second Student Role": 1,
                      "Confirm remaining studies": 1, "Unknown Hours": 1}

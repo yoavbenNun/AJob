@@ -39,7 +39,7 @@ def test_published_uvicorn_dashboard_defaults_to_strict(tmp_path, monkeypatch, s
         client = TestClient(app, base_url="http://127.0.0.1")
         assert client.get("/health").json()["strict_student_feed"] is expected
         body = client.get("/").text
-        assert ("Verified part-time student matches" in body) is expected
+        assert ('data-triage-target="relevant"' in body) is expected
         if expected:
             assert "No candidate profile is available to verify matches" in body
             assert "Student + possible · 30%+" not in body
