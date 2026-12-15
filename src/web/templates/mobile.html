@@ -1,0 +1,130 @@
+{% extends "mobile_base.html" %}
+{% set titles = {'matches':'Student matches','possible':'Possible matches','all':'All discoveries'} %}
+{% set explanations = {'matches':'Student roles that meet the other verified requirements. Hours may be unspecified.', 'possible':'Promising roles with requirements you still need to verify.', 'all':'Every collected role that fits these filters, not just student matches.'} %}
+{% if shared_triage %}
+{% set titles = {'matches':'Relevant Roles','possible':'Needs Review','reviewed':'Reviewed','applied':'Applied','all':'All Discoveries'} %}
+{% set explanations = {'matches':'Roles that meet your verified requirements.', 'possible':'Promising roles that still need verification.', 'reviewed':'Roles you have reviewed.', 'applied':'Roles you have applied to.', 'all':'Every collected role that fits these filters, regardless of stage.'} %}
+{% endif %}
+{% block content %}
+<section class="intro" aria-labelledby="page-title">
+  <p class="overline"><span aria-hidden="true" class="intro-dot"></span>Your job search</p>
+  <h1 id="page-title">Job opportunities</h1>
+  <p>Collected roles for your next move.</p>
+</section>
+<nav class="views{% if shared_triage %} views--shared{% endif %}" aria-label="Job views" data-job-views>
+  {% set tabs = stage_labels.items() if shared_triage else [('matches','Matches'),('possible','Possible'),('all','All discoveries')] %}
+  {% for key,label in tabs %}
+  <a class="view-tab" data-drop-view="{{ key }}" href="/?{{ {'view':key,'q':q,'company':company,'location':location,'status':status}|urlencode }}"{% if view == key %} aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+<form action="/" method="get" class="filter-card" aria-label="Filter jobs">
+  <input type="hidden" name="view" value="{{ view }}">
+  <div class="search-row">
+    <label class="search-control"><span class="visually-hidden">Search</span>
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="5.8" stroke="currentColor" stroke-width="1.75"/><path d="m15.3 15.3 4.2 4.2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+      <input name="q" type="search" value="{{ q }}" maxlength="100" placeholder="Title, company, location" enterkeyhint="search" autocomplete="off">
+    </label><input type="submit" class="primary-button" value="Search">
+  </div>
+  {% set advanced_count = (1 if company else 0) + (1 if status else 0) + (1 if location != 'israel' else 0) %}
+  <details class="advanced"{% if advanced_count %} open{% endif %}>
+    <summary><span><svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M7 12h10m-7 5h4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>Filters{% if advanced_count %}<span class="filter-count">{{ advanced_count }}</span>{% endif %}</span><span class="expand-chevron" aria-hidden="true">⌄</span></summary>
+    <div class="advanced-fields">
+      <label><span id="label-company">Company</span><select name="company" aria-labelledby="label-company"><option value="">All companies</option>
+        {% for option in companies %}<option{% if option == company %} selected{% endif %}>{{ option }}</option>{% endfor %}
+      </select></label>
+      <label><span id="label-location">Location</span><select name="location" aria-labelledby="label-location">
+        <option value="israel"{% if location == 'israel' %} selected{% endif %}>Israel + unrestricted remote</option>
+        <option value="review"{% if location == 'review' %} selected{% endif %}>Unverified location</option>
+        <option value="all"{% if location == 'all' %} selected{% endif %}>All locations</option>
+      </select></label>
+      <label><span id="label-status">Status</span><select name="status" aria-labelledby="label-status"><option value="">Active statuses</option>
+        {% for option in statuses %}<option value="{{ option }}"{% if option == status %} selected{% endif %}>{{ option|capitalize }}</option>{% endfor %}
+      </select></label>
+    </div>
+    <div class="filter-actions"><button class="primary-button" type="submit">Apply filters</button>
+      {% if advanced_count or q %}<a class="button-link secondary-button" href="/?view={{ view }}">Reset filters</a>{% endif %}
+    </div>
+  </details>
+</form>
+<section class="list-section" aria-labelledby="results-heading">
+  <header class="section-heading">
+    <div><h2 id="results-heading">{{ titles[view] }}</h2><p>{{ explanations[view] }}</p></div>
+    <div class="section-actions">
+      {% if shared_triage %}
+      <a class="button-link secondary-button browse-discoveries"{% if view == 'all' %} data-all-discoveries aria-current="page"{% endif %} href="/?{{ {'view':'all','q':q,'company':company,'location':location,'status':status}|urlencode }}">All Discoveries</a>
+      {% endif %}
+      {% if shared_triage or view == 'all' or profile_available %}<span class="result-count">{{ total }} {{ 'job' if total == 1 else 'jobs' }}</span>{% endif %}
+    </div>
+  </header>
+  {% if view in ('matches', 'possible') and not profile_available and not results %}
+  <div class="empty-state" role="status"><span class="empty-icon" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 12l8-8M7 4h5v5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    <h3>Matching is unavailable</h3><p>A local candidate profile is needed to verify matches. You can still browse collected roles.</p>
+    <a class="button-link secondary-button" href="/?view=all">See all discoveries</a>
+  </div>
+  {% elif results %}
+  <ul class="results{% if shared_triage %} results--shared{% endif %}">
+  {% for job,destination,score in results %}
+    {% set move_token = (manual_view_tokens|default({})).get(job.id) %}
+    {% set official = (employer_links|default({})).get(job.id) %}
+    <li class="job-list-item"><div class="job"{% if move_token %} data-move-job="{{ job.id }}" data-move-token="{{ move_token }}"{% if shared_triage %} data-move-expected="{{ job.status }}"{% endif %}{% endif %}><div class="job-copy">
+      <span class="job-company" dir="auto">{{ job.company }}</span><strong dir="auto"><a class="job-detail-trigger" href="/jobs/{{ job.id }}">{{ job.title }}</a></strong>
+      <span class="job-location" dir="ltr"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M12 6.6c0 2.8-4 6.1-4 6.1s-4-3.3-4-6.1a4 4 0 1 1 8 0Z" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="6.5" r="1.1" fill="currentColor"/></svg><bdi dir="auto">{{ destination }}</bdi></span>
+      <div class="job-chips">
+        <div class="job-badges">
+          {% set stage = job_stages.get(job.id) if shared_triage else none %}
+          {% set full_label = stage_labels.get(stage, 'Discovered') if shared_triage else job.status|capitalize %}
+          {% if shared_triage %}<a class="job-quick job-quick-people card-badge-people" href="https://www.linkedin.com/search/results/people/?{{ {'keywords': job.company ~ ' ' ~ job.title}|urlencode }}" rel="noopener noreferrer" aria-label="Find People on LinkedIn" title="Find People on LinkedIn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m2-14a3 3 0 0 1 0 6m1 2a4 4 0 0 1 3 4v2"/></svg></a>{% endif %}
+          <span class="chip stage-chip{% if shared_triage %} card-corner-stage{% endif %}{% if job.status == 'new' %} new-chip{% endif %}" aria-label="{{ full_label }}" title="{{ full_label }}">{{ {'matches':'Relevant', 'possible':'Needs Review'}.get(stage, full_label) }}</span>
+          {% if score is not none %}<span class="chip score-chip job-extra-chip">{{ score }}/100 fit</span>{% endif %}
+        </div>
+        {% if not shared_triage %}
+        <div class="job-quick-actions">
+          {% if move_token %}<button type="button" class="job-quick job-move-grip" aria-label="Move job between views" title="Move job between views"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="6" cy="4" r="1"/><circle cx="10" cy="4" r="1"/><circle cx="6" cy="8" r="1"/><circle cx="10" cy="8" r="1"/><circle cx="6" cy="12" r="1"/><circle cx="10" cy="12" r="1"/></svg></button>{% endif %}
+          {% if official %}<a class="job-quick job-quick-official" href="{{ official }}" rel="noopener noreferrer" aria-label="Open original posting"><span>Job post</span></a>{% endif %}
+          <a class="job-quick job-quick-people" href="https://www.linkedin.com/search/results/people/?{{ {'keywords': job.company ~ ' ' ~ job.title}|urlencode }}" rel="noopener noreferrer" aria-label="Find People on LinkedIn" title="Find People on LinkedIn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m2-14a3 3 0 0 1 0 6m1 2a4 4 0 0 1 3 4v2"/></svg></a>
+        </div>
+        {% endif %}
+      </div>
+      {% if shared_triage %}
+      <div class="card-footer-actions">
+        <div class="card-footer-start">
+          {% if official %}<a class="job-quick job-quick-official" href="{{ official }}" rel="noopener noreferrer" aria-label="Open original posting"><span>Job post</span></a>{% endif %}
+        </div>
+        <div class="card-footer-center">
+          {% if move_token %}<button type="button" class="job-quick job-move-grip" aria-label="Move job between views" title="Move job between views"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="6" cy="4" r="1"/><circle cx="10" cy="4" r="1"/><circle cx="6" cy="8" r="1"/><circle cx="10" cy="8" r="1"/><circle cx="6" cy="12" r="1"/><circle cx="10" cy="12" r="1"/></svg></button>{% endif %}
+        </div>
+        <div class="card-footer-end">
+          {% if notes_enabled %}<button type="button" class="job-quick card-note{% if job.id in marked_notes %} has-note{% endif %}" data-note-job="{{ job.id }}" aria-label="Personal note for {{ job.title }}" aria-expanded="false" aria-controls="mobile-note-preview-{{ job.id }}" title="Personal note"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9Z"/><path d="M14 21v-7h7M7 8h10M7 11h6"/></svg></button>{% endif %}
+          {% if move_token %}<button type="button" class="job-quick card-dismiss" aria-label="Dismiss {{ job.title }}">Dismiss</button>{% endif %}
+        </div>
+      </div>
+      {% if notes_enabled %}<form class="card-note-preview" id="mobile-note-preview-{{ job.id }}" hidden>
+        <div class="card-note-sizing"><div class="card-note-mirror" aria-hidden="true" dir="auto"></div><textarea class="card-note-input" aria-label="Personal note" rows="1" maxlength="2000" placeholder="Add a personal note..." dir="auto" disabled></textarea></div>
+        <p class="card-note-status" role="status"></p>
+        <div class="card-note-actions" hidden><button class="secondary-button card-note-cancel" type="button">Cancel</button><button class="primary-button" type="submit">Save</button></div>
+      </form>{% endif %}
+      {% endif %}
+    </div></div></li>
+  {% endfor %}
+  </ul>
+  {% else %}
+  <div class="empty-state" role="status"><span class="empty-icon" aria-hidden="true">◌</span>
+    {% if view == 'matches' and profile_available and not q and not advanced_count %}
+    <h3>No student matches yet</h3>
+    <p>Matches accepts student roles with unspecified hours, but not roles explicitly full-time or requiring prior work experience.</p>
+    <a class="button-link secondary-button" href="/?view=possible">See possible matches</a>
+    {% else %}
+    <h3>No jobs in this view</h3>
+    <p>{% if q or advanced_count %}Try clearing your filters to widen the results.{% else %}Browse the other views to check more collected roles.{% endif %}</p>
+    {% if q or advanced_count %}<a class="button-link secondary-button" href="/?view={{ view }}">Reset filters</a>{% elif view != 'all' %}<a class="button-link secondary-button" href="/?view=all">See all discoveries</a>{% endif %}
+    {% endif %}
+  </div>
+  {% endif %}
+  {% if (shared_triage or view == 'all' or profile_available) and (previous or following) %}
+  <nav class="pagination" aria-label="Pages">
+    {% if previous %}<a class="button-link secondary-button" href="{{ previous }}">‹ Previous page</a>{% endif %}
+    {% if following %}<a class="button-link secondary-button next-page" href="{{ following }}">Next page ›</a>{% endif %}
+  </nav>
+  {% endif %}
+</section>
+{% endblock %}

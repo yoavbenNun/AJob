@@ -20,38 +20,42 @@ resume evidence, and human decisions so each result can be explained and revisit
 All screenshots below use **fictional employers, roles, and resume content**.
 They are demonstrations, not live search results or performance measurements.
 
-![Opportunity dashboard with fictional job matches](docs/images/dashboard.png)
+### Windows dashboard
+
+The desktop inbox groups jobs into **Relevant roles**, **Needs review**,
+**Reviewed**, and **Applied**. Cards support drag-to-stage, dismissal, personal
+notes, and shortcuts to the employer posting and LinkedIn people search.
+
+![Windows dashboard showing the four review stages and fictional jobs](docs/images/dashboard.png)
 
 | Job workspace | Explainable resume matching |
 | --- | --- |
-| ![Fictional job detail](docs/images/job-detail.png) | ![Fictional resume match](docs/images/resume-match.png) |
+| ![Fictional desktop job with application status controls](docs/images/job-detail.png) | ![Fictional resume match breakdown](docs/images/resume-match.png) |
 
 ### Private iPhone dashboard
 
-A dedicated, touch-friendly web interface, opened from the iPhone Home Screen.
-**Matches**, **Possible**, and **All discoveries** separate strong student
-matches, roles worth checking, and the wider feed. Job details surface the
-description and requirements, with links to the original posting and a LinkedIn
-people search. The owner can update application status and manually move jobs
-between views. The interface supports swipe navigation and light/dark themes.
+The touch-friendly dashboard opens from an iPhone Home Screen shortcut. It
+shares the four review stages and notes with the desktop; **All Discoveries**
+remains a separate view. Swipe between stages, drag cards to reclassify,
+or tap the note icon to read and edit a note directly in the card. A dot
+indicates a saved note. On a job's detail page, tap one of the four status
+choices to save it without leaving the page. Only the active choice has a
+filled background; a brief confirmation appears after saving. Saved changes
+appear on the other device after refresh.
 
 <table>
-  <tr><th>Matches and filters</th><th>Job details and status</th></tr>
+  <tr><th>Job cards and inline notes</th><th>Job details and status</th></tr>
   <tr>
-    <td><img src="docs/images/iphone-dashboard.png" width="320" alt="AJob iPhone dashboard with fictional student engineering roles"></td>
-    <td><img src="docs/images/iphone-job-detail.png" width="320" alt="AJob iPhone job detail showing fictional requirements and an application status control"></td>
+    <td><img src="docs/images/iphone-dashboard.png" width="320" alt="AJob iPhone cards with fictional inline notes"></td>
+    <td><img src="docs/images/iphone-job-detail.png" width="320" alt="AJob iPhone job detail with fictional requirements and status controls"></td>
   </tr>
 </table>
 
-The screenshots show the working interface at an iPhone-sized viewport with
-fictional data. This is a private Windows-hosted deployment, not an App Store
-app or a public demo. A clean checkout runs the documented desktop dashboard;
-the complete private mobile runtime is not bundled in this repository.
-
-The phone connects over **private Tailscale Serve HTTPS** (not Funnel). The
-mobile web service runs on the Windows host; it reads the shared job store and
-uses the local candidate profile to evaluate jobs. The raw resume is not sent
-to the phone, and the dashboard is unavailable when the host is offline.
+The iPhone service binds to loopback and accepts only the configured owner
+over **private Tailscale Serve HTTPS**, not Funnel. Notes stay in the
+Windows dashboard's local SQLite store, not in scan reports or the cloud job
+database. The raw resume is not sent to the phone. The dashboard is unavailable
+while the Windows host is offline. See [private iPhone setup](docs/private-iphone-dashboard.md).
 
 ## What it does
 

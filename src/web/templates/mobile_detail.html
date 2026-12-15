@@ -1,0 +1,71 @@
+{% extends "mobile_base.html" %}
+{% block title %}{{ job.title }} · AJob{% endblock %}
+{% block content %}
+<a class="back-link" href="/?view=all"><span aria-hidden="true">‹</span> All Discoveries</a>
+  {% if status_enabled %}
+  <div class="detail-status-strip">
+      <form class="detail-status{% if shared_triage %} detail-status--buttons{% endif %}" method="post" action="/jobs/{{ job.id }}/status">
+        <input type="hidden" name="csrf_token" value="{{ status_token }}">
+        <input type="hidden" name="expected" value="{{ job.status }}">
+        {% if shared_triage %}
+        <span class="detail-status-label" id="job-status-label">Status</span>
+        <div class="detail-status-options" role="group" aria-labelledby="job-status-label">
+          {% for value,label in stage_labels.items() %}
+          <button type="submit" name="status" value="{{ value }}" aria-pressed="{{ 'true' if value == stage else 'false' }}">{{ label }}</button>
+          {% endfor %}
+        </div>
+        {% else %}
+        <label for="application-status">Application status</label>
+        <div class="detail-status-inputs">
+          <select name="status" id="application-status">
+            {% if shared_triage %}
+              {% if not stage %}<option value="" disabled selected>Choose status</option>{% endif %}
+              {% for value,label in stage_labels.items() %}<option value="{{ value }}"{% if value == stage %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            {% else %}
+              {% for value in statuses %}<option value="{{ value }}"{% if value == job.status %} selected{% endif %}>{{ {'new': 'New', 'reviewed': 'Reviewed', 'applied': 'Applied', 'ignored': 'Ignored', 'rejected': 'Rejected'}[value] }}</option>{% endfor %}
+            {% endif %}
+          </select>
+          <button class="detail-status-save" type="submit" aria-label="Save status">Save</button>
+        </div>
+        {% endif %}
+        {% if status_saved %}<p class="mobile-status-toast" role="status">
+          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m3.5 8 3 3 6-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Status saved</span>
+        </p>{% endif %}
+      </form>
+  </div>
+  {% endif %}
+<article class="job-detail">
+  <header class="detail-heading detail-heading--compact">
+    <div class="detail-identity">
+      <p class="overline"><span class="intro-dot" aria-hidden="true"></span>{{ job.company }}</p>
+      <h1 dir="auto">{{ job.title }}</h1>
+      <p class="detail-location" dir="auto">{{ job.location }}</p>
+    </div>
+    <div class="detail-job-meta">
+      {% if not status_enabled %}<span class="chip{% if job.status == 'new' %} new-chip{% endif %}">{{ job.status|capitalize }}</span>{% endif %}
+      {% if employer_link %}<a class="job-quick job-quick-official detail-official" href="{{ employer_link }}" rel="noreferrer noopener"><span>Original posting</span></a>{% endif %}
+    <a class="job-quick job-quick-people detail-people" href="https://www.linkedin.com/search/results/people/?{{ {'keywords': job.company ~ ' ' ~ job.title}|urlencode }}" rel="noopener noreferrer" aria-label="Find People on LinkedIn" title="Find People on LinkedIn">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m2-14a3 3 0 0 1 0 6m1 2a4 4 0 0 1 3 4v2"/></svg>
+    </a>
+    </div>
+  </header>
+  {% if job.description %}
+  <section class="detail-card job-overview">
+    <h2>Description</h2>
+    {% if summary and summary.description %}<p class="brief-description" dir="auto">{{ summary.description }}</p>{% else %}<p>No reliable short description was available.</p>{% endif %}
+    <details class="detail-full"><summary>Full description</summary><p class="description" dir="auto">{{ job.description }}</p></details>
+  </section>
+  {% endif %}
+  {% if job.requirements or (summary and (summary.required or summary.preferred)) %}
+  <section class="detail-card job-overview">
+    <h2>Requirements</h2>
+    {% if summary and summary.required %}<ul class="brief-criteria">{% for criterion in summary.required %}<li dir="auto">{{ criterion }}</li>{% endfor %}</ul>{% endif %}
+    {% if summary and summary.preferred %}<h3>Preferred</h3><ul class="brief-criteria">{% for criterion in summary.preferred %}<li dir="auto">{{ criterion }}</li>{% endfor %}</ul>{% endif %}
+    {% if not summary or not (summary.required or summary.preferred) %}<p>See the original requirements below.</p>{% endif %}
+    {% if job.requirements %}<details class="detail-full"><summary>Full requirements</summary><p class="description" dir="auto">{{ job.requirements }}</p></details>{% endif %}
+  </section>
+  {% endif %}
+  {% if not job.description and not job.requirements %}<section class="detail-card"><h2>Posting details</h2><p>No description or requirements were saved for this role.</p></section>{% endif %}
+</article>
+{% endblock %}
