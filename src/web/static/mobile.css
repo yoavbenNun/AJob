@@ -605,3 +605,54 @@ textarea.card-note-input:focus-visible { outline:1px solid var(--strong); outlin
 .card-note-status:empty { display:none; }
 .card-note-actions {display:flex; justify-content:flex-end; gap:.38rem; margin-top:.22rem;}
 .card-note-actions button { min-height:44px; padding-inline:.8rem; }
+
+/* Standalone status actions, not a navigation bar. */
+.detail-status.detail-status--buttons {
+  width:100%; grid-template-columns:max-content minmax(0,1fr);
+  column-gap:clamp(.32rem,2vw,.75rem);
+}
+.detail-status-label { color:var(--ink); font-size:.78rem; font-weight:750; }
+.detail-status-options {
+  display:grid; grid-template-columns:1.08fr 1.08fr 1fr 1fr;
+  gap:clamp(.18rem,1.2vw,.4rem); min-width:0;
+}
+.detail-status-options button {
+  position:relative; isolation:isolate; min-width:0; min-height:44px; padding:.1rem .16rem;
+  border:0; background:transparent; color:var(--muted); font:inherit; font-size:.72rem;
+  font-weight:680; line-height:1.08; text-wrap:balance; cursor:pointer;
+  border-radius:.55rem; touch-action:manipulation;
+}
+.detail-status-options button[aria-pressed="true"] {
+  color:#195259; font-weight:800;
+}
+.detail-status-options button[aria-pressed="true"]::before {
+  content:""; position:absolute; z-index:-1; inset:.28rem 0; border-radius:inherit;
+  background:#fffffff2;
+  box-shadow:0 2px 8px #142d3914;
+}
+.detail-status-options button:active { opacity:.65; }
+.mobile-status-toast {
+  position:fixed; z-index:30; left:50%;
+  bottom:calc(env(safe-area-inset-bottom, 0px) + 1.25rem);
+  transform:translateX(-50%); display:flex; align-items:center; gap:.52rem;
+  width:max-content; max-width:calc(100% - 2rem); box-sizing:border-box;
+  margin:0; padding:.58rem .98rem .58rem .63rem;
+  border:1px solid color-mix(in srgb,white 40%,transparent); border-radius:999px;
+  background:var(--surface);
+  background:color-mix(in srgb,var(--surface) 82%,transparent);
+  -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px);
+  color:var(--ink); font-size:.85rem; font-weight:740;
+  box-shadow:0 8px 28px #0f293825; pointer-events:none;
+  animation:mobile-status-toast-life 2.8s ease both;
+}
+.mobile-status-toast svg { flex:none; color:#207659; background:#dff5e7; border-radius:50%; padding:3px; box-sizing:content-box; }
+@keyframes mobile-status-toast-life {
+  0% { opacity:0; transform:translate(-50%,.35rem); }
+  6%,68% { opacity:1; transform:translate(-50%,0); }
+  99% { opacity:0; visibility:visible; }
+  100% { opacity:0; visibility:hidden; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .mobile-status-toast { animation:mobile-status-toast-hide 2.8s step-end forwards; }
+}
+@keyframes mobile-status-toast-hide { to { visibility:hidden; } }

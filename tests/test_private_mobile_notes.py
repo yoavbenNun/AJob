@@ -53,3 +53,45 @@ def test_private_iphone_notes_share_storage_and_reject_stale_updates(tmp_path):
         assert fresh["note"] == "Later desktop edit"
         assert phone.post(NOTE, headers=HEADERS, json={"note": "", "token": fresh["token"]}).status_code == 200
         assert desktop.for_jobs([42]) == {}
+
+
+
+def test_private_iphone_detail_status_buttons_save_and_confirm(tmp_path):
+    import re
+
+    writes = []
+    job = Jobs().get_by_id(42)
+
+    class MutableJobs(Jobs):
+        def list_all(self):
+            return [job]
+
+    def save_status(job_id, status, expected):
+        if job_id != job.id or job.status != expected:
+            return False
+        job.status = status
+        writes.append(status)
+        return True
+
+    app = create_mobile_app(MutableJobs(), MobileAccess(HOST, OWNER),
+                            status_writer=save_status,
+                            shared_triage_path=tmp_path / "desktop_job_triage.db")
+    url = "/jobs/42"
+    with TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 51800),
+                    headers={"tailscale-user-login": OWNER, "x-forwarded-proto": "https"}) as phone:
+        html = phone.get(url).text
+        assert dict(re.findall(r'name="status" value="([^"]+)" aria-pressed="(true|false)"', html)) == {
+            "matches": "false", "possible": "false", "reviewed": "false", "applied": "true",
+        }
+        assert 'class="mobile-status-toast"' not in html
+        token = re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
+        saved = phone.post(url + "/status", headers={"Origin": ORIGIN},
+                           data={"csrf_token": token, "status": "reviewed", "expected": "applied"},
+                           follow_redirects=False)
+        assert saved.status_code == 303
+        assert saved.headers["location"] == url + "?status=saved"
+        result = phone.get(saved.headers["location"]).text
+        assert 'class="mobile-status-toast" role="status"' in result
+        assert "Status saved" in result
+        assert 'value="reviewed" aria-pressed="true"' in result
+        assert writes == ["reviewed"]

@@ -38,7 +38,10 @@ The touch-friendly dashboard opens from an iPhone Home Screen shortcut. It
 shares the four review stages and notes with the desktop; **All Discoveries**
 remains a separate view. Swipe between stages, drag cards to reclassify,
 or tap the note icon to read and edit a note directly in the card. A dot
-indicates a saved note. Saved changes appear on the other device after refresh.
+indicates a saved note. On a job's detail page, tap one of the four status
+choices to save it without leaving the page. Only the active choice has a
+filled background; a brief confirmation appears after saving. Saved changes
+appear on the other device after refresh.
 
 <table>
   <tr><th>Job cards and inline notes</th><th>Job details and status</th></tr>

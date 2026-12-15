@@ -4,9 +4,17 @@
 <a class="back-link" href="/?view=all"><span aria-hidden="true">‹</span> All Discoveries</a>
   {% if status_enabled %}
   <div class="detail-status-strip">
-      <form class="detail-status" method="post" action="/jobs/{{ job.id }}/status">
+      <form class="detail-status{% if shared_triage %} detail-status--buttons{% endif %}" method="post" action="/jobs/{{ job.id }}/status">
         <input type="hidden" name="csrf_token" value="{{ status_token }}">
         <input type="hidden" name="expected" value="{{ job.status }}">
+        {% if shared_triage %}
+        <span class="detail-status-label" id="job-status-label">Status</span>
+        <div class="detail-status-options" role="group" aria-labelledby="job-status-label">
+          {% for value,label in stage_labels.items() %}
+          <button type="submit" name="status" value="{{ value }}" aria-pressed="{{ 'true' if value == stage else 'false' }}">{{ label }}</button>
+          {% endfor %}
+        </div>
+        {% else %}
         <label for="application-status">Application status</label>
         <div class="detail-status-inputs">
           <select name="status" id="application-status">
@@ -19,7 +27,11 @@
           </select>
           <button class="detail-status-save" type="submit" aria-label="Save status">Save</button>
         </div>
-        {% if status_saved %}<p class="detail-status-result" role="status">Status saved.</p>{% endif %}
+        {% endif %}
+        {% if status_saved %}<p class="mobile-status-toast" role="status">
+          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m3.5 8 3 3 6-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Status saved</span>
+        </p>{% endif %}
       </form>
   </div>
   {% endif %}
