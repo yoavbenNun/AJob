@@ -15,6 +15,8 @@
   {% if desktop_triage %}
   <link rel="stylesheet" href="{{ url_for('static', path='desktop-status.css') }}?v=1">
   <script src="{{ url_for('static', path='desktop-status.js') }}?v=2" defer></script>
+  <link rel="stylesheet" href="/static/add_job.css?v=1">
+  <script src="/static/add_job.js?v=1" defer></script>
   {% endif %}
 </head>
 <body>
@@ -99,7 +101,7 @@
     {% if email_updated %}<p class="notice" role="status">Daily email recipient updated. Future scan summaries will use the new address.</p>{% endif %}
     {% if email_error == 'invalid' %}<p class="error-panel" role="alert">Enter a valid recipient email address.</p>{% elif email_error %}<p class="error-panel" role="alert">The email recipient could not be updated. Your existing address is still active.</p>{% endif %}
     <section class="results-panel" id="opportunities" aria-labelledby="results-title">
-      <div class="results-heading"><div><p class="eyebrow">Opportunity inbox</p><h2 id="results-title">Discovered roles</h2></div><div class="results-meta"><span class="count">{{ jobs|length }} shown</span>{% if desktop_triage and relevance != 'all' %}<a class="text-link desktop-all-discoveries" href="/?relevance=all#opportunities">All discoveries</a>{% endif %}</div></div>
+      <div class="results-heading"><div><p class="eyebrow">Opportunity inbox</p><h2 id="results-title">Discovered roles</h2></div><div class="results-meta">{% if add_job_token %}{% include "add_job.html" %}{% endif %}<span class="count">{{ jobs|length }} shown</span>{% if desktop_triage and relevance != 'all' %}<a class="text-link desktop-all-discoveries" href="/?relevance=all#opportunities">All discoveries</a>{% endif %}</div></div>
       {% if not desktop_triage %}<form class="filters" method="get" aria-label="Filter jobs">
         <div class="search-bar"><label class="search-field">Search roles<input name="query" value="{{ query }}" placeholder="Title, company, or location"></label><button type="submit" class="search-submit">Search</button></div>
         <details class="advanced-filters" open><summary>Filters <span class="filter-toggle-hint">Status, company &amp; more</span></summary><div class="filter-controls">

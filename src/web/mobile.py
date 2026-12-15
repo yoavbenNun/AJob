@@ -25,6 +25,8 @@ from src.web.mobile_shared_triage import STAGES, SharedTriage
 from src.web.mobile_notes import MobileNotes
 from src.storage.dismissal_reasons import REASONS, record_reason
 from src.web.source_health import load_source_health
+from src.web.local_job_import import LocalJobs, SOURCE as MANUAL_JOB_SOURCE
+from src.web.local_job_import_routes import import_job
 
 _WEB = Path(__file__).resolve().parent
 _TEMPLATES = Environment(
@@ -41,6 +43,8 @@ _STATUS_FORM_BYTES = 512
 _ASSETS = {
     "/manifest.webmanifest": ("mobile-manifest.webmanifest", "application/manifest+json"),
     "/app.css": ("mobile.css", "text/css"),
+    "/add-job.css": ("add_job.css", "text/css"),
+    "/add-job.js": ("add_job.js", "application/javascript"),
     "/app-theme.js": ("mobile_theme.js", "application/javascript"),
     "/icon-180.png": ("icons/ajob-180.png", "image/png"),
     "/icon-192.png": ("icons/ajob-192.png", "image/png"),
@@ -74,13 +78,14 @@ class MobileAccess:
 class _Boundary:
     """Trust only the direct loopback peer and Tailscale Serve's sanitized identity."""
 
-    def __init__(self, app, access, *, status_enabled=False, manual_views_enabled=False, notes_enabled=False):
+    def __init__(self, app, access, *, status_enabled=False, manual_views_enabled=False, notes_enabled=False, add_job_enabled=False):
         self.app = app
         self.host = access.host.encode("ascii")
         self.login = access.owner_login.encode("ascii")
         self.status_enabled = status_enabled
         self.manual_views_enabled = manual_views_enabled
         self.notes_enabled = notes_enabled
+        self.add_job_enabled = add_job_enabled
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
@@ -113,13 +118,14 @@ class _Boundary:
         status_path = self.status_enabled and _STATUS_PATH.fullmatch(path)
         manual_view_path = self.manual_views_enabled and _VIEW_PATH.fullmatch(path)
         note_path = self.notes_enabled and _NOTE_PATH.fullmatch(path)
-        if path != "/" and path not in _ASSETS and not _JOB_PATH.fullmatch(path) and not status_path and not manual_view_path and not note_path:
+        add_job_path = self.add_job_enabled and path == "/jobs/import"
+        if path != "/" and path not in _ASSETS and not _JOB_PATH.fullmatch(path) and not status_path and not manual_view_path and not note_path and not add_job_path:
             return await PlainTextResponse("Not found", status_code=404)(scope, receive, secure_send)
         # Reject alternate URL encodings rather than accidentally routing a broader path.
         canonical_path = path.encode("ascii")
         if scope.get("raw_path", canonical_path) != canonical_path:
             return await PlainTextResponse("Not found", status_code=404)(scope, receive, secure_send)
-        allowed = {"GET", "POST"} if note_path else {"POST"} if status_path or manual_view_path else {"GET", "HEAD"}
+        allowed = {"GET", "POST"} if note_path else {"POST"} if status_path or manual_view_path or add_job_path else {"GET", "HEAD"}
         if scope["method"] not in allowed:
             return await PlainTextResponse("Method not allowed", status_code=405,
                                            headers={"Allow": ", ".join(sorted(allowed))})(scope, receive, secure_send)
@@ -139,8 +145,18 @@ def _safe_employer_link(value: str) -> str:
 
 
 def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer=None, manual_views_path=None,
-                      shared_triage_path=None, notes_path=None, source_health_path=None, source_health_postgres=None):
+                      shared_triage_path=None, notes_path=None, source_health_path=None, source_health_postgres=None,
+                      manual_import_path=None):
     """Private receiver; notes are opt-in for the installed owner workspace."""
+    manual_jobs = LocalJobs(jobs, manual_import_path) if manual_import_path is not None and status_writer and shared_triage_path else None
+    add_job_token = secrets.token_urlsafe(32) if manual_jobs else None
+    if manual_jobs:
+        jobs = manual_jobs
+        status_writer = manual_jobs.status_writer(status_writer)
+
+    async def add_job_post(request):
+        return await import_job(request, manual_jobs, add_job_token, f"https://{access.host}")
+
     notes = MobileNotes(notes_path) if notes_path is not None else None
     notes_key = secrets.token_bytes(32) if notes else None
     policy = MobileMatchPolicy(profile)
@@ -169,6 +185,8 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
         old = legacy.get(job.id)
         if old:
             return old if old in ("matches", "possible") else None, None
+        if manual_jobs and job.source == MANUAL_JOB_SOURCE:
+            return "possible", None
         if not place.eligible and not stage_a_enabled():
             return None, None
         verdict = policy.verdict(job)
@@ -217,7 +235,9 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
         for job in records:
             destination = resolve_job_destination(job.location, job.description)
             place = classify_job_location(destination)
-            if scope == "israel" and not place.eligible or scope == "review" and place.status != "unknown":
+            manual_job = manual_jobs and job.source == MANUAL_JOB_SOURCE
+            if (scope == "israel" and not place.eligible and not manual_job
+                    or scope == "review" and place.status != "unknown"):
                 continue
             company_options.add(job.company)
             if ((status and job.status != status) or (not status and job.status == "ignored")
@@ -265,6 +285,7 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
         except Exception:
             marked_notes = set()
         response = page("mobile.html", results=visible, notes_enabled=notes is not None, marked_notes=marked_notes,
+                    add_job_token=add_job_token, add_job_destination="/?view=possible",
                     manual_views_enabled=manual_views_enabled,
                     employer_links={job.id: _safe_employer_link(job.job_url) for job, _, _ in visible},
                     shared_triage=bool(shared), stage_labels=STAGES, job_stages=job_stages,
@@ -282,7 +303,7 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
                     previous=link(selected_page - 1) if selected_page > 1 else "",
                     following=link(selected_page + 1) if start + _PAGE_SIZE < len(matching) else "")
 
-        if manual_views_enabled and visible_ids:
+        if (manual_views_enabled and visible_ids) or add_job_token:
             response.headers["Referrer-Policy"] = "same-origin"
         return response
 
@@ -484,6 +505,8 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
         routes.append(Route("/jobs/{job_id:int}/view", update_manual_view, methods=["POST"]))
     if notes:
         routes.append(Route("/jobs/{job_id:int}/personal-note", personal_note, methods=["GET", "POST"]))
+    if manual_jobs:
+        routes.append(Route("/jobs/import", add_job_post, methods=["POST"]))
     routes.extend(Route(path, asset) for path in _ASSETS)
     return _Boundary(Starlette(debug=False, routes=routes), access, status_enabled=status_enabled,
-                     manual_views_enabled=manual_views_enabled, notes_enabled=notes is not None)
+                     manual_views_enabled=manual_views_enabled, notes_enabled=notes is not None, add_job_enabled=bool(manual_jobs))

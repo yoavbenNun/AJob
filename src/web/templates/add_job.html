@@ -1,0 +1,24 @@
+<button class="add-job-trigger" type="button" data-add-job-open><span aria-hidden="true">+</span> Add Job</button>
+<dialog class="add-job-dialog" aria-labelledby="add-job-title">
+  <form data-add-url="/jobs/import" data-success-url="{{ add_job_destination }}">
+    <h2 id="add-job-title">Add Job</h2>
+    <label><span>Job posting URL</span><input type="url" name="url" inputmode="url" placeholder="Paste the job posting URL" required maxlength="1800" autocomplete="off"></label>
+    <input type="hidden" name="token" value="{{ add_job_token }}">
+    <details class="add-job-manual">
+      <summary>Enter details manually</summary>
+      <fieldset disabled>
+        <label>Job title<input name="title" maxlength="180" required></label>
+        <label>Company<input name="company" maxlength="140" required></label>
+        <label>Location<input name="location" maxlength="240"></label>
+        <label>Description<textarea name="description" rows="3" required maxlength="18000"></textarea></label>
+        <label>Requirements<textarea name="requirements" rows="2" maxlength="14000"></textarea></label>
+      </fieldset>
+    </details>
+    <p class="add-job-message" role="status" aria-live="polite"></p>
+    <div class="add-job-actions">
+      <button type="button" data-add-job-close>Cancel</button>
+      <button type="submit">Add Job</button>
+    </div>
+  </form>
+</dialog>
+<p class="add-job-toast" role="status" hidden><span aria-hidden="true">✓</span> Job added to Needs Review</p>
