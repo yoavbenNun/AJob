@@ -51,10 +51,10 @@
   </details>
 </form>
 <section class="list-section" aria-labelledby="results-heading">
+  {% if add_job_token %}<div class="mobile-add-job-row">{% include "add_job.html" %}</div>{% endif %}
   <header class="section-heading">
     <div><h2 id="results-heading">{{ titles[view] }}</h2><p>{{ explanations[view] }}</p></div>
     <div class="section-actions">
-      {% if add_job_token %}{% include "add_job.html" %}{% endif %}
       {% if shared_triage %}
       <a class="button-link secondary-button browse-discoveries"{% if view == 'all' %} data-all-discoveries aria-current="page"{% endif %} href="/?{{ {'view':'all','q':q,'company':company,'location':location,'status':status}|urlencode }}">All Discoveries</a>
       {% endif %}

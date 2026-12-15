@@ -4,6 +4,7 @@
     const dialog = document.querySelector('.add-job-dialog');
     if (!trigger || !dialog || trigger.dataset.ready) return;
     trigger.dataset.ready = 'true';
+    const inline = dialog.hasAttribute('data-inline-job-bubble');
     const form = dialog.querySelector('form');
     const manual = dialog.querySelector('details');
     const fields = manual.querySelector('fieldset');
@@ -18,8 +19,28 @@
         setTimeout(() => { toast.hidden = true; }, 3000);
       }
     } catch (_) { /* Optional storage on restricted browsers. */ }
-    trigger.onclick = () => { message.textContent = ''; dialog.showModal(); };
-    dialog.querySelector('[data-add-job-close]').onclick = close;
+    trigger.onclick = () => {
+      if (dialog.open) { close(); return; }
+      message.textContent = '';
+      if (inline) {
+        dialog.show();
+        trigger.setAttribute('aria-expanded', 'true');
+        form.elements.url.focus();
+      } else dialog.showModal();
+    };
+    const closeButton = dialog.querySelector('[data-add-job-close]');
+    if (closeButton) closeButton.onclick = close;
+    if (inline) {
+      dialog.addEventListener('close', () => trigger.setAttribute('aria-expanded', 'false'));
+      document.addEventListener('pointerdown', e => {
+        if (dialog.open && !dialog.contains(e.target) && !trigger.contains(e.target)) close();
+      });
+      dialog.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && !submit.disabled) {
+          e.preventDefault(); close(); trigger.focus();
+        }
+      });
+    }
     dialog.addEventListener('cancel', e => { if (submit.disabled) e.preventDefault(); });
     manual.ontoggle = () => { fields.disabled = !manual.open; };
     form.onsubmit = async (e) => {
@@ -36,6 +57,7 @@
         const data = await resp.json();
         if (!resp.ok || !data.added) {
           message.textContent = data.message || 'Could not add this job.';
+          if (inline && resp.status === 422) manual.hidden = false;
           return;
         }
         try {

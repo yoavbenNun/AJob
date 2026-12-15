@@ -39,3 +39,35 @@
 @keyframes add-job-toast { 0% {opacity:0} 8%,65% {opacity:1} 100% {opacity:0} }
 @media (prefers-reduced-motion:reduce) { .add-job-toast { animation:none; } }
 .section-actions:has(.add-job-trigger) { flex-wrap:wrap; justify-content:flex-end; }
+
+/* Desktop-only, anchored Add Job bubble. The phone keeps its native dialog. */
+.results-title-actions { display:flex; align-items:center; gap:.72rem; flex-wrap:wrap; }
+.desktop-add-job { position:relative; }
+.desktop-add-job .add-job-trigger {
+  min-height:34px; border-radius:999px; padding:.24rem .72rem;
+  color:#20585d; border:1px solid #fff9;
+  background:linear-gradient(150deg,#fffc,#eef8f54f);
+  -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px);
+  box-shadow:0 3px 11px #1c5a641a,inset 0 1px 0 #fffb;
+}
+.desktop-add-job .add-job-trigger:hover,
+.desktop-add-job .add-job-trigger[aria-expanded=true] { background:#ffffffe0; }
+.desktop-add-job .add-job-dialog {
+  position:absolute; z-index:24; inset:auto; top:calc(100% + .56rem); left:0;
+  margin:0; width:min(19rem,calc(100vw - 2rem)); padding:.55rem;
+  border-radius:16px; border:1px solid #fff9; background:#fafffff2; color:#153237;
+  -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); box-shadow:0 9px 29px #17373c2b;
+}
+.desktop-add-job .add-job-dialog form { gap:.42rem; }
+.add-job-url-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.25rem; }
+.add-job-url-row input[name=url] { border:0; border-radius:10px; padding:.42rem .52rem; }
+.add-job-url-row button {
+  border:0; border-radius:999px; width:34px; height:34px; cursor:pointer;
+  background:#dbeeea; color:#20585d; font:inherit; font-weight:750;
+}
+.add-job-url-row button:disabled { opacity:.6; cursor:wait; }
+@media (max-width:650px) {
+  .results-heading:has(.desktop-add-job) { position:relative; flex-wrap:wrap; align-items:center; }
+  .desktop-add-job { position:static; }
+  .desktop-add-job .add-job-dialog { left:0; top:calc(100% + .2rem); }
+}
