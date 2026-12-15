@@ -676,3 +676,8 @@ reusable lesson appears.
   and never replace a deferred or blocked source status with a single alert.
   Do not treat an alternative public front end as a supported automation feed
   unless access and enumeration are verified.
+
+- Private iPhone notes must use the same desktop job backend and local notes store.
+  Keep note text out of list HTML, require a fresh revision on mobile saves, and
+  verify both directions with synthetic notes. Public screenshots render offline
+  using only fictional listings, notes and profile data.

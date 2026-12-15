@@ -1,0 +1,71 @@
+"""Run the dedicated local receiver for the private Tailscale Serve view."""
+
+import os
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+import uvicorn
+
+from src.resume.resume_manager import MAX_RESUME_BYTES, get_active_resume
+from src.resume.resume_parser import parse_resume
+from src.resume.safe_profile import load_safe_profile_json
+from src.web.mobile import MobileAccess, create_mobile_app
+from src.web.mobile_repository import MobileJobs
+
+
+def configured_profile():
+    """Load the desktop-selected resume locally, or the explicitly reduced profile."""
+    if os.environ.get("AJOB_MOBILE_USE_DESKTOP_RESUME") == "1":
+        try:
+            value = os.environ.get("AJOB_MOBILE_DESKTOP_RESUME_DIRECTORY", "")
+            if not value:
+                return None
+            directory = Path(value)
+            if not directory.is_absolute() or not directory.is_dir():
+                return None
+            active_resume = get_active_resume(directory)
+            if active_resume is None or active_resume.stat().st_size > MAX_RESUME_BYTES:
+                return None
+            profile = parse_resume(active_resume)
+            return replace(profile, source_path="", name="", email="", phone="", raw_text="", links=())
+        except Exception:
+            # Parse errors may contain a path. No output and no different profile fallback.
+            return None
+    value = os.environ.get("AJOB_MOBILE_PROFILE_JSON", "").strip()
+    return load_safe_profile_json(value).to_resume_profile() if value else None
+
+
+def main() -> int:
+    try:
+        access = MobileAccess(os.environ.get("AJOB_MOBILE_HOST", ""), os.environ.get("AJOB_MOBILE_USER", ""))
+        jobs = MobileJobs(sqlite_path=os.environ.get("AJOB_MOBILE_SQLITE_PATH", ""),
+                          database_url=os.environ.get("AJOB_MOBILE_DATABASE_URL", ""))
+        jobs.verify()
+        profile = configured_profile()
+    except Exception:
+        # Neither DSNs nor profile/configuration values belong in startup logs.
+        print("Mobile AJob configuration or read-only job-store verification failed.", file=sys.stderr)
+        return 1
+    stage = Path(__file__).resolve().parents[3]
+    runtime = stage.parent
+    installed = runtime.name == ".local-runtime" and stage.name == "private-mobile-stage-v1"
+    views = stage / "manual-job-views.json" if installed else None
+    value = os.environ.get("AJOB_MOBILE_DESKTOP_ROOT", "")
+    desktop = Path(value) if value else runtime.parent if installed else None
+    # Sharing numeric job IDs is valid only with the same PostgreSQL job store.
+    shared = (desktop / "data" / "desktop_job_triage.db"
+              if desktop and desktop.is_absolute() and (desktop / "data").is_dir()
+              and os.environ.get("AJOB_MOBILE_DATABASE_URL") else None)
+    notes = shared.with_name("personal_notes.db") if shared else None
+    uvicorn.run(create_mobile_app(jobs, access, profile=profile, status_writer=jobs.postgres_status_writer(),
+                                 manual_views_path=views if views and views.is_file() else None,
+                                 shared_triage_path=shared,
+                                 notes_path=notes if notes and notes.is_file() else None),
+                host="127.0.0.1", port=8002, proxy_headers=False, access_log=False,
+                ws="none", server_header=False, date_header=False)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

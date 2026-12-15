@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" data-ui="premium-controls-v1">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f0f2ec" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#12211e" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="AJob">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png">
+<link rel="icon" sizes="192x192" href="/icon-192.png">
+<script src="/app-theme.js?v=20261215-note-inline"></script>
+<link rel="stylesheet" href="/app.css?v=20261215-note-inline">
+<title>{% block title %}AJob{% endblock %}</title>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header"><div class="wrap header-content">
+  <a href="/" class="brand"><span class="brand-mark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="m4 17.5 4.25-10 2.45 5.85 3-2.8 2.2 2.05L20 6.5m-4.25 0H20v4.25" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>AJob</a>
+  <div class="header-actions"><span class="private-label"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3.3" y="7" width="9.4" height="6.5" rx="2" stroke="currentColor" stroke-width="1.35"/><path d="M5.4 7V5a2.6 2.6 0 0 1 5.2 0v2" stroke="currentColor" stroke-width="1.35"/></svg>Private</span>
+  <button class="theme-toggle" type="button" aria-label="Dark mode" aria-pressed="false" title="Toggle dark mode" hidden>
+    <svg class="theme-moon" width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19.5 15a8 8 0 0 1-10.4-10.4A8 8 0 1 0 19.5 15Z" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"/></svg>
+    <svg class="theme-sun" width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="3.55" stroke="currentColor" stroke-width="1.6"/><path d="M12 2.7v2.15m0 14.3v2.15M2.7 12h2.15m14.3 0h2.15M5.4 5.4l1.53 1.53m10.14 10.14 1.53 1.53m0-13.2-1.53 1.53M6.93 17.07 5.4 18.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+  </button></div>
+</div></header>
+<p id="view-status" class="view-status visually-hidden" role="status" aria-live="polite"></p>
+<div class="swipe-viewport"><main class="wrap" id="main" tabindex="-1">{% block content %}{% endblock %}</main></div>
+<footer class="wrap site-footer">AJob <span aria-hidden="true">·</span> Private workspace</footer>
+</body>
+</html>
