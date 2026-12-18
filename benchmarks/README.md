@@ -44,3 +44,20 @@ advert text, and does not test discovery coverage, crawling, freshness, or
 real applicant outcomes. The rank order is current match score with URL as a
 stable tie-break for a benchmark that has no database IDs. Review new
 candidate snapshots before adding them and record any evidence changes.
+
+## Local dismissal reasons
+
+The Windows card and private iPhone card use different reason menus. Each
+button performs one dismissal with one of six fixed reasons; dismissal without
+a reason remains available. The selected reason is recorded only after the
+status update succeeds. The two local dashboards share an ignored SQLite file,
+`data/dismissal_reasons.db`, alongside their existing triage data. It is created
+lazily. The store keeps a local job ID, surface, enumerated reason, and timestamp
+for each event. It stores no posting text, candidate details or free text, and
+is never read by the default offline benchmark or sent to the cloud.
+
+Undo restores job status as before and does not erase the historical reason
+event. If the separate local reason write fails, the dashboard says the job
+was dismissed but the reason could not be saved. Reason events alone do not
+establish how many jobs were exposed in Relevant Roles, so that rate remains
+unavailable until a separately valid denominator exists.
