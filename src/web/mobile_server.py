@@ -61,7 +61,8 @@ def main() -> int:
     uvicorn.run(create_mobile_app(jobs, access, profile=profile, status_writer=jobs.postgres_status_writer(),
                                  manual_views_path=views if views and views.is_file() else None,
                                  shared_triage_path=shared,
-                                 notes_path=notes if notes and notes.is_file() else None),
+                                 notes_path=notes if notes and notes.is_file() else None,
+                                 source_health_path=os.environ.get("AJOB_SOURCE_HEALTH_PATH")),
                 host="127.0.0.1", port=8002, proxy_headers=False, access_log=False,
                 ws="none", server_header=False, date_header=False)
     return 0

@@ -681,3 +681,7 @@ reusable lesson appears.
   Keep note text out of list HTML, require a fresh revision on mobile saves, and
   verify both directions with synthetic notes. Public screenshots render offline
   using only fictional listings, notes and profile data.
+
+- Scan coverage snapshots must distinguish an absent observation or a deferred
+  retry from zero listings. Preserve fully observed sources across attempts in
+  the same window, and display only timestamped sanitized aggregates.

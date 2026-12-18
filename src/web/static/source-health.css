@@ -1,0 +1,38 @@
+.sources-popover:has(.source-health[open]) {
+  width: min(52rem, calc(100vw - 2rem));
+}
+.source-health {
+  margin-block: 0 1rem;
+  padding: .75rem 1rem;
+  border: 1px solid currentColor;
+  border-radius: .75rem;
+}
+.source-health summary {
+  cursor: pointer;
+}
+.source-health summary span {
+  margin-inline-start: .6rem;
+}
+.source-health__table {
+  overflow-x: auto;
+}
+.source-health table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: start;
+}
+.source-health caption {
+  text-align: start;
+  padding: .5rem;
+}
+.source-health th, .source-health td {
+  padding: .5rem;
+  text-align: start;
+}
+.source-health thead, .source-health tbody tr:nth-child(even) {
+  background: rgb(112 142 155 / .12);
+}
+.source-health__flag {
+  display: block;
+  font-weight: 700;
+}

@@ -43,7 +43,11 @@ def successful_scanner(calls):
         store.save_discovery(posting(), slot)
         for company in companies:
             store.record_metrics(run_id, company.name, {'status': 'full'})
-        return DurableSummary(status='full', jobs_saved=1)
+        return DurableSummary(status='full', jobs_saved=1, metrics=[
+            {"company": company.name, "status": "full", "discovered_unique": 2,
+             "filtering": {"detail_passed": 1}, "new_jobs_saved": 1,
+             "job_title": "never exported from this synthetic test"} for company in companies
+        ])
     return run
 
 
@@ -415,3 +419,31 @@ def test_repeated_workday_no_hint_reduces_probes_without_blocking_other_sources(
         }
     finally:
         store.close()
+
+
+def test_source_health_snapshot_uses_finalized_scan_and_never_replays_on_mail_only(
+        environment, tmp_path, monkeypatch):
+    path = tmp_path / "source-health.json"
+    monkeypatch.setenv("AJOB_SOURCE_HEALTH_PATH", str(path))
+    calls, sent = [], []
+    assert tick(environment, calls, sent) == 0
+    text = path.read_text(encoding="utf-8")
+    report = json.loads(text)
+    assert report["coverage"] == {"completed": 1, "expected": 1, "deferred": 0}
+    assert report["sources"]["Synthetic"]["raw"] == 2
+    assert report["sources"]["Synthetic"]["passed"] == 1
+    assert "never exported" not in text
+    assert len(calls) == len(sent) == 1
+    assert tick(environment, calls, sent) == 0
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_source_health_failure_does_not_change_scan_or_delivery(environment, tmp_path, monkeypatch, caplog):
+    path = tmp_path / "unrelated-fixture.json"
+    path.write_text('{"unrelated": true}', encoding="utf-8")
+    monkeypatch.setenv("AJOB_SOURCE_HEALTH_PATH", str(path))
+    calls, sent = [], []
+    assert tick(environment, calls, sent) == 0
+    assert path.read_text(encoding="utf-8") == '{"unrelated": true}'
+    assert len(calls) == len(sent) == 1
+    assert "Source health snapshot not published" in caplog.text

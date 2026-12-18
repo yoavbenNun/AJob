@@ -1,0 +1,36 @@
+<details class="source-health">
+  <summary>
+    <strong>Source health</strong>
+    {% if source_health and source_health.coverage %}
+    <span>{{ source_health.coverage.completed }}/{{ source_health.coverage.expected }} sources complete{% if source_health.coverage.completed < source_health.coverage.expected %} &middot; partial{% endif %}</span>
+    {% else %}<span>Latest scan coverage unavailable</span>{% endif %}
+  </summary>
+  {% if source_health %}
+  <p>Latest reported window: {{ source_health.slot }}. Counts reflect the supplied scan history, not the number of stored jobs.</p>
+  {% if source_health.coverage and source_health.coverage.completed < source_health.coverage.expected %}
+  <p>An incomplete scan may miss jobs even if no new roles are shown.</p>
+  {% endif %}
+  <div class="source-health__table" tabindex="0" role="region" aria-label="Source health table">
+    <table>
+      <caption>Enabled sources &middot; &mdash; means not measured in the supplied report</caption>
+      <thead><tr><th scope="col">Source</th><th scope="col">Last successful window</th><th scope="col">Latest status</th><th scope="col">Raw</th><th scope="col">Passed detail filter</th><th scope="col">New saved</th></tr></thead>
+      <tbody>
+      {% for source in source_health.sources %}
+      <tr>
+        <th scope="row">{{ source.name }}</th>
+        <td>{{ source.last_success or '—' }}</td>
+        <td>
+          {{ source.status }}
+          {% if source.failure_streak >= 3 %}<strong class="source-health__flag">{{ source.failure_streak }} incomplete windows</strong>{% endif %}
+          {% if source.zero_streak >= 3 %}<strong class="source-health__flag">{{ source.zero_streak }} empty windows</strong>{% endif %}
+        </td>
+        {% for value in (source.raw, source.passed, source.new) %}<td>{{ value if value is not none else '—' }}</td>{% endfor %}
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p>No source report is available. The configured company count is not a count of completed scans.</p>
+  {% endif %}
+</details>

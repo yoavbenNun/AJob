@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="{{ url_for('static', path='job-actions.css') }}?v=1">
   <link rel="stylesheet" href="{{ url_for('static', path='workspace.css') }}?v=20261031">
 {% if desktop_triage %}<link rel="stylesheet" href="{{ url_for('static', path='desktop-triage.css') }}?v=9">{% endif %}
+  <link rel="stylesheet" href="{{ url_for('static', path='source-health.css') }}?v=1">
   {% if desktop_triage %}
   <link rel="stylesheet" href="{{ url_for('static', path='desktop-status.css') }}?v=1">
   <script src="{{ url_for('static', path='desktop-status.js') }}?v=2" defer></script>
@@ -67,6 +68,7 @@
         <details class="sources-menu">
           <summary class="{% if desktop_triage %}sources-button sources-button--glass{% else %}button secondary sources-button{% endif %}" aria-label="Show the {{ scanned_companies|length }} companies included in scans">Scanning {{ scanned_companies|length }} companies</summary>
           <div class="sources-popover" popover="auto">
+            {% if not cloud_mode %}{% include '_source_health.html' %}{% endif %}
             <strong>Companies included in every scan</strong>
             <p>These enabled sources are read by the scheduled and manual job scans.</p>
             <ul class="sources-list">{% for company_name in scanned_companies %}<li>{{ company_name }}</li>{% endfor %}</ul>
