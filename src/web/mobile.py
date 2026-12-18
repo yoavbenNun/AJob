@@ -22,6 +22,7 @@ from src.web.mobile_manual_views import MANUAL_VIEWS, ManualViews
 from src.models import JOB_STATUSES
 from src.web.mobile_shared_triage import STAGES, SharedTriage
 from src.web.mobile_notes import MobileNotes
+from src.storage.dismissal_reasons import REASONS, record_reason
 
 _WEB = Path(__file__).resolve().parent
 _TEMPLATES = Environment(
@@ -146,6 +147,7 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
 
     manual_views = ManualViews(manual_views_path) if manual_views_path is not None else None
     shared = SharedTriage(shared_triage_path) if shared_triage_path is not None else None
+    reason_log = shared.path.with_name('dismissal_reasons.db') if shared else None
     manual_views_enabled = status_enabled if shared else (manual_views is not None and manual_views.available)
 
     def legacy_snapshot():
@@ -264,6 +266,7 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
                     manual_views_enabled=manual_views_enabled,
                     employer_links={job.id: _safe_employer_link(job.job_url) for job, _, _ in visible},
                     shared_triage=bool(shared), stage_labels=STAGES, job_stages=job_stages,
+                    dismissal_reasons=REASONS if reason_log else {},
                     manual_job_views={job_id: choices.get(job_id) or overrides.get(job_id)
                                       for job_id in visible_ids},
                     manual_view_tokens={job.id: manual_view_token(job.id, job.status)
@@ -367,11 +370,16 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
                     return PlainTextResponse("Request too large", status_code=413)
                 body.extend(chunk)
             fields = parse_qsl(body.decode("ascii"), strict_parsing=True,
-                                keep_blank_values=True, errors="strict", max_num_fields=3 if shared else 2)
+                                keep_blank_values=True, errors="strict", max_num_fields=4 if shared else 2)
         except (ValueError, UnicodeError):
             return PlainTextResponse("Invalid view request", status_code=400)
         data = dict(fields)
         required = {"view", "csrf_token", "expected"} if shared else {"view", "csrf_token"}
+        reason = data.get("reason")
+        if reason is not None:
+            if not shared or data.get("view") != "dismiss" or reason not in REASONS:
+                return PlainTextResponse("Invalid dismissal reason", status_code=400)
+            required.add("reason")
         if (len(fields) != len(required) or set(data) != required
                 or data["view"] not in ((*STAGES, "dismiss", "undo-dismiss") if shared else (*MANUAL_VIEWS, "auto"))
                 or (shared and data["expected"] not in JOB_STATUSES)):
@@ -404,8 +412,11 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
                 if not await run_in_threadpool(status_writer, job_id, "ignored", previous):
                     return PlainTextResponse("Status changed elsewhere. Reopen the job.", status_code=409)
                 expires = str(int(time()) + 45)
-                return JSONResponse({"view": action, "job_id": job_id,
-                                     "undo": f"{expires}:{undo_digest(job_id, previous, expires)}"})
+                response = {"view": action, "job_id": job_id,
+                            "undo": f"{expires}:{undo_digest(job_id, previous, expires)}"}
+                if reason is not None:
+                    response["reason_saved"] = await run_in_threadpool(record_reason, reason_log, job_id, "iphone", reason)
+                return JSONResponse(response)
             if shared:
                 if not await run_in_threadpool(shared.move, job_id, data["view"], data["expected"],
                                                legacy_snapshot(), status_writer):

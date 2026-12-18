@@ -503,7 +503,9 @@
     note = next;
     setTimeout(() => next.remove(), undo ? 10500 : 3400);
   }
-  async function save(id, view, token, expected) {
+  async function save(id, view, token, expected, reason) {
+    const fields = expected ? {view,csrf_token:token,expected} : {view,csrf_token:token};
+    if (reason) fields.reason = reason;
     const undo = view === "undo-dismiss";
     if (!/^[1-9]\d{0,17}$/.test(id) || !(Object.hasOwn(labels,view) || view === "dismiss" || undo)
         || !(undo ? /^[0-9]{10}:[0-9a-f]{64}$/ : /^[0-9a-f]{64}$/).test(token)) throw new Error("Invalid job or view");
@@ -511,7 +513,7 @@
       method:"POST", mode:"same-origin", credentials:"same-origin", cache:"no-store",
       redirect:"error", referrerPolicy:"same-origin",
       headers:{"Content-Type":"application/x-www-form-urlencoded"},
-      body:new URLSearchParams(expected ? {view,csrf_token:token,expected} : {view,csrf_token:token}),
+      body:new URLSearchParams(fields),
     });
     if (!reply.ok) throw new Error("Could not save view");
     const result = await reply.json();
@@ -547,15 +549,17 @@
     busy = true;
     button.disabled = true;
     try {
-      const reply = await save(id, "dismiss", token, expected);
+      const reply = await save(id, "dismiss", token, expected, button.dataset.reason);
+      const disclosure = button.closest(".mobile-reason-menu");
+      if (disclosure) disclosure.open = false;
       updateDismissed(item, true);
-      announce("Job dismissed.", async () => {
+      announce(reply.reason_saved === false ? "Job dismissed. Reason not saved." : "Job dismissed.", async () => {
         // An undo is bound to the dismissed job and its previous stored status.
         try {
           await save(id, "undo-dismiss", reply.undo, expected);
           updateDismissed(item, false);
           if (!item.isConnected) location.reload();
-          else {announce("Job restored."); button.focus({preventScroll:true});}
+          else {announce("Job restored."); (disclosure?.querySelector("summary") || button).focus({preventScroll:true});}
         } catch { announce("Could not undo. Refresh to check the job."); }
       });
     } catch { announce("Could not dismiss this job. Refresh and try again."); }
@@ -654,7 +658,7 @@
     cancel();
     if (!touchScreen.matches || !window.fetch || busy || event.touches.length !== 1 ||
         event.defaultPrevented || !(event.target instanceof Element) ||
-        event.target.closest(".job-quick:not(.job-move-grip), input, select, textarea")) return;
+        event.target.closest(".job-quick:not(.job-move-grip), .mobile-reason-options button, input, select, textarea")) return;
     const card = event.target.closest(".job[data-move-job]");
     if (!card || !card.closest("#main") || Math.abs((window.visualViewport?.scale || 1)-1) > .03) return;
     const t = event.touches[0];

@@ -587,3 +587,9 @@ form[data-pending="true"] button.is-busy { pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
+
+/* Compact desktop dropdown; mobile uses its own touch disclosure. */
+.desktop-reason-menu { position: relative; }
+.desktop-reason-menu summary { cursor: pointer; font-size: .8rem; }
+.desktop-reason-options { display: flex; gap: .28rem; flex-wrap: wrap; margin-top: .5rem; }
+.desktop-reason-options button { font-size: .78rem; }

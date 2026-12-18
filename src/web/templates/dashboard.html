@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   {% include '_app_metadata.html' %}
   <title>AJob · Opportunity dashboard</title>
-  <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}?v=20261016-4">
+  <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}?v=20261218-triage-reason">
   <link rel="stylesheet" href="{{ url_for('static', path='personal-notes.css') }}?v=20261031">
   <link rel="stylesheet" href="{{ url_for('static', path='job-actions.css') }}?v=1">
   <link rel="stylesheet" href="{{ url_for('static', path='workspace.css') }}?v=20261031">
@@ -151,6 +151,7 @@
             {% endif %}
             {% if desktop_triage %}
             <button class="triage-dismiss" type="button" title="Hide this job from the dashboard" aria-label="Dismiss {{ job.title }}">Dismiss</button>
+            {% if dismissal_reasons %}<details class="desktop-reason-menu"><summary>Dismiss with reason</summary><div class="desktop-reason-options">{% for code, label in dismissal_reasons.items() %}<button class="triage-dismiss" type="button" data-reason="{{ code }}">{{ label }}</button>{% endfor %}</div></details>{% endif %}
             {% else %}
             <button class="dismiss-job" title="Dismiss hides this job; Restore returns its previous status on this computer, otherwise Reviewed." type="button" data-action="{{ 'restore' if job.status == 'ignored' else 'dismiss' }}" data-token="{{ csrf_token }}" aria-label="{{ 'Restore' if job.status == 'ignored' else 'Dismiss' }} {{ job.title }}">{{ 'Restore' if job.status == 'ignored' else 'Dismiss' }}</button>
             {% endif %}
@@ -182,7 +183,7 @@
   <script src="{{ url_for('static', path='personal-notes.js') }}?v=20261031" defer></script>
   <div class="job-feedback" role="status" aria-live="polite" hidden><span></span><button type="button" class="undo-dismiss" hidden>Undo</button><button type="button" class="close-feedback" aria-label="Close notification">&#215;</button></div>
   <script src="{{ url_for('static', path='job-actions.js') }}?v=1" defer></script>
-  {% if desktop_triage %}<div class="triage-feedback" role="status" aria-live="polite" hidden><span></span><button type="button" class="triage-undo" hidden>Undo</button><button type="button" class="triage-close" aria-label="Close notification">&#215;</button></div><script src="{{ url_for('static', path='desktop-triage.js') }}?v=3" defer></script>{% endif %}
+  {% if desktop_triage %}<div class="triage-feedback" role="status" aria-live="polite" hidden><span></span><button type="button" class="triage-undo" hidden>Undo</button><button type="button" class="triage-close" aria-label="Close notification">&#215;</button></div><script src="{{ url_for('static', path='desktop-triage.js') }}?v=4" defer></script>{% endif %}
 {% if desktop_triage %}{% include '_desktop_status_toast.html' %}{% endif %}
 </body>
 </html>

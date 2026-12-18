@@ -1,0 +1,35 @@
+{
+  "captured_on": "2026-12-18",
+  "jobs": 70,
+  "labels": {
+    "borderline": 4,
+    "suitable": 6,
+    "unsuitable": 60
+  },
+  "predicted": {
+    "excluded": 66,
+    "relevant": 4
+  },
+  "precision_at_10": {
+    "numerator": 3,
+    "denominator": 10,
+    "value": 0.3
+  },
+  "returned_in_top_10": 4,
+  "recall": {
+    "numerator": 3,
+    "denominator": 6,
+    "value": 0.5
+  },
+  "filter_recall": {
+    "numerator": 6,
+    "denominator": 6,
+    "value": 1.0
+  },
+  "borderline_to_needs_review": {
+    "numerator": 0,
+    "denominator": 4,
+    "value": 0.0
+  },
+  "manual_rejection_from_relevant": null
+}
