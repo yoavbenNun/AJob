@@ -18,14 +18,18 @@
     try { await undoAction(); } catch (e) { notify(e.message, undoAction); }
     finally { undo.disabled = false; }
   });
-  async function dismiss(card, action) {
+  async function dismiss(card, action, reason) {
+    const fields = {action, csrf_token:card.dataset.triageCsrf};
+    if (reason) fields.reason = reason;
     const r = await fetch('/jobs/' + encodeURIComponent(card.dataset.jobId) + '/dismissal', {
       method:'POST', credentials:'same-origin',
-      body:new URLSearchParams({action, csrf_token:card.dataset.triageCsrf})
+      body:new URLSearchParams(fields)
     });
-    if (!r.ok || (await r.json()).status !== (action === 'dismiss' ? 'ignored' : card.dataset.status)) {
+    const result = r.ok ? await r.json() : null;
+    if (!result || result.status !== (action === 'dismiss' ? 'ignored' : card.dataset.status)) {
       throw Error(action === 'dismiss' ? 'Could not dismiss this job.' : 'Could not restore this job.');
     }
+    return result;
   }
   function changeStageCount(stage, delta) {
     const target = targets.find(node => node.dataset.triageTarget === stage);
@@ -61,10 +65,10 @@
       const card = button.closest('.job-card');
       button.disabled = true;
       try {
-        await dismiss(card, 'dismiss');
+        const result = await dismiss(card, 'dismiss', button.dataset.reason);
         card.hidden = true;
         changeCount(card, -1);
-        notify('Job dismissed.', async () => {
+        notify(result.reason_saved === false ? 'Job dismissed. Reason not saved.' : 'Job dismissed.', async () => {
           pending = true;
           try {
             await dismiss(card, 'restore');

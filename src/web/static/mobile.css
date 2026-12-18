@@ -656,3 +656,18 @@ textarea.card-note-input:focus-visible { outline:1px solid var(--strong); outlin
   .mobile-status-toast { animation:mobile-status-toast-hide 2.8s step-end forwards; }
 }
 @keyframes mobile-status-toast-hide { to { visibility:hidden; } }
+
+
+/* The disclosure replaces the old Dismiss target, preserving the footer grid. */
+.mobile-reason-menu { position:relative; z-index:3; }
+.mobile-reason-menu[open] { z-index:5; }
+.mobile-reason-menu summary { cursor:pointer; padding-inline:.39rem; color:var(--muted); }
+.mobile-reason-menu summary::before { background:transparent; box-shadow:none; }
+.mobile-reason-menu summary::-webkit-details-marker { display:none; }
+.mobile-reason-options {
+  position:absolute; inset-inline-end:0; bottom:100%; display:grid; gap:.15rem;
+  min-width:9.5rem; padding:.3rem; border:1px solid var(--line);
+  border-radius:.9rem; background:var(--surface); box-shadow:0 8px 28px #102a4240;
+}
+.mobile-reason-options button { min-height:44px; font:inherit; text-align:start; }
+.mobile-reason-options button:focus-visible { outline:2px solid var(--accent); }

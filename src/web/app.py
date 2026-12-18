@@ -70,6 +70,7 @@ from src.storage.outreach_repository import OutreachRepository
 from src.storage.postgres_job_repository import PostgresJobRepository
 from src.storage.personal_notes_repository import PersonalNotesRepository
 from src.storage.dismissal_repository import DismissalRepository
+from src.storage.dismissal_reasons import REASONS, record_reason
 
 
 WEB_ROOT = Path(__file__).parent
@@ -124,6 +125,7 @@ def create_app(
     notes_repository.initialize()
     dismissals = cloud_services.dismissals if cloud_services else DismissalRepository(notes_path)
     dismissals.initialize()
+    reason_log = notes_path.with_name("dismissal_reasons.db")
     dismissal_lock = threading.Lock()
     csrf_token = secrets.token_urlsafe(32)
     def request_csrf(request):
@@ -483,6 +485,7 @@ def create_app(
                 "updated": updated,
                 "dashboard_stats": dashboard_stats,
                 "desktop_triage": triage_enabled,
+                "dismissal_reasons": REASONS if triage_enabled and not cloud_services else {},
                 "triage_labels": triage_labels,
                 "triage_buckets": buckets,
                 "desktop_card_links": {
@@ -513,6 +516,11 @@ def create_app(
         if not secrets.compare_digest(str(form.get('csrf_token', '')), request_csrf(request)):
             raise HTTPException(status_code=403, detail='Invalid form token')
         action = form.get('action')
+        reason = form.get('reason')
+        if form.getlist('reason') and (len(form.getlist('reason')) != 1 or cloud_services
+                                      or action != 'dismiss' or not isinstance(reason, str)
+                                      or reason not in REASONS):
+            raise HTTPException(status_code=400, detail='Invalid dismissal reason')
         if action not in {'dismiss', 'restore'}:
             raise HTTPException(status_code=400, detail='Unknown dismissal action')
         if cloud_services:
@@ -539,7 +547,10 @@ def create_app(
                 raise
             except Exception:
                 raise HTTPException(status_code=503, detail='Could not save this change. Please try again.') from None
-        return {'status': target, 'changed': True}
+        response = {'status': target, 'changed': True}
+        if reason is not None:
+            response['reason_saved'] = record_reason(reason_log, job_id, 'desktop', reason)
+        return response
 
     @app.post('/jobs/{job_id}/personal-note')
     async def save_personal_note(request: Request, job_id: int):

@@ -99,7 +99,19 @@
         </div>
         <div class="card-footer-end">
           {% if notes_enabled %}<button type="button" class="job-quick card-note{% if job.id in marked_notes %} has-note{% endif %}" data-note-job="{{ job.id }}" aria-label="Personal note for {{ job.title }}" aria-expanded="false" aria-controls="mobile-note-preview-{{ job.id }}" title="Personal note"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9Z"/><path d="M14 21v-7h7M7 8h10M7 11h6"/></svg></button>{% endif %}
-          {% if move_token %}<button type="button" class="job-quick card-dismiss" aria-label="Dismiss {{ job.title }}">Dismiss</button>{% endif %}
+          {% if move_token %}
+          {% if dismissal_reasons %}
+          <details class="mobile-reason-menu">
+            <summary class="job-quick mobile-dismiss-summary" aria-label="Dismiss {{ job.title }}">Dismiss</summary>
+            <div class="mobile-reason-options">
+              <button type="button" class="card-dismiss">No reason</button>
+              {% for code, label in dismissal_reasons.items() %}
+              <button type="button" class="card-dismiss" data-reason="{{ code }}">{{ label }}</button>
+              {% endfor %}
+            </div>
+          </details>
+          {% else %}<button type="button" class="job-quick card-dismiss" aria-label="Dismiss {{ job.title }}">Dismiss</button>{% endif %}
+          {% endif %}
         </div>
       </div>
       {% if notes_enabled %}<form class="card-note-preview" id="mobile-note-preview-{{ job.id }}" hidden>
