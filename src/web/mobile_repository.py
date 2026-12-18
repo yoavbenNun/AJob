@@ -83,6 +83,12 @@ class MobileJobs:
     def verify(self):
         self._select(" LIMIT 0")
 
+    def postgres_coverage_reader(self):
+        """Use only the existing verified private SQL connection configuration."""
+        from src.storage.postgres_source_coverage import postgres_reader
+
+        return postgres_reader(self._dsn) if self._dsn else None
+
     def postgres_status_writer(self):
         """Narrow optional writer using the same status-only PostgreSQL role."""
         return self._update_status if self._dsn is not None else None

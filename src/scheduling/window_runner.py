@@ -10,6 +10,7 @@ from src.scrapers.budgeted_scan import DurableSummary, scan_with_budgets
 from src.storage.window_store import LeaseLost, WindowStore, utcnow
 from src.scheduling.alert_reporting import alert_exit_code
 from src.scheduling.source_health_snapshot import publish_window_snapshot
+from src.storage.postgres_source_coverage import POSTGRES_OPT_IN, PostgresError, publish_scan_coverage
 
 
 LOGGER = logging.getLogger(__name__)
@@ -35,6 +36,7 @@ def scheduled_tick(companies, repository, settings, *, recommendations=None,
     started = time.monotonic()
     scan_error = False
     health_path = os.environ.get("AJOB_SOURCE_HEALTH_PATH")
+    publish_postgres = store.postgres and os.environ.get(POSTGRES_OPT_IN) == "1"
     stopping = [False]
     previous_handler = signal.signal(signal.SIGTERM, lambda *_: stopping.__setitem__(0, True))
     try:
@@ -89,6 +91,12 @@ def scheduled_tick(companies, repository, settings, *, recommendations=None,
                 scan_error = True
                 print(json.dumps(dict(event='scan_ownership_lost', slot=slot, outcome='FINAL_FAILURE')))
             else:
+                if publish_postgres:
+                    try:
+                        publish_scan_coverage(store.connection, slot, result.metrics,
+                                              [c.name for c in deferred], coverage, enabled_names)
+                    except (PostgresError, OSError, ValueError):
+                        LOGGER.warning("PostgreSQL coverage transport unavailable; scan results unchanged")
                 if health_path:
                     try:
                         publish_window_snapshot(health_path, slot, result.metrics,

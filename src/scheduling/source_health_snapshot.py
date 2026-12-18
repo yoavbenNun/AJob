@@ -70,7 +70,7 @@ def merge_attempt(rows, samples):
             rows[name] = row
 
 
-def summarize_windows(window_rows, coverage, enabled_sources):
+def summarize_windows(window_rows, coverage, enabled_sources, *, emit_warnings=True):
     if not window_rows:
         raise ValueError("No recognized scan results in the supplied history.")
     slots = sorted(window_rows)[-MAX_WINDOWS:]
@@ -95,9 +95,9 @@ def summarize_windows(window_rows, coverage, enabled_sources):
         current.update(last_success=last_success.isoformat() if last_success else None,
                        failure_streak=failures, zero_streak=zeros)
         rows[name] = current
-        if failures >= STREAK_THRESHOLD:
+        if emit_warnings and failures >= STREAK_THRESHOLD:
             LOGGER.warning("Source %s incomplete in %d consecutive observed scan windows", name, failures)
-        if zeros >= STREAK_THRESHOLD:
+        if emit_warnings and zeros >= STREAK_THRESHOLD:
             LOGGER.warning("Source %s returned zero in %d consecutive observed complete windows", name, zeros)
     return {
         "kind": KIND, "version": 1, "slot": latest.isoformat(),

@@ -28,6 +28,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from src.web.security import LocalSecurityMiddleware
 from src.web.source_health import load_source_health
+from src.storage.postgres_source_coverage import POSTGRES_OPT_IN, postgres_reader
 from src.web.posting_preview import summarize_mobile_job as summarize_posting
 
 from src.applications.service import (
@@ -98,6 +99,7 @@ def create_app(
     reviewed_contact_evidence: Callable[[JobPosting], tuple[ReviewedContactEvidence, ...]] | None = None,
     contact_people_path: str | Path | None = None,
     source_health_path: str | Path | None = None,
+    source_health_postgres=None,
 ) -> FastAPI:
     """Create a local dashboard backed by the configured job repository."""
     if source_health_path is None and cloud_services is None:
@@ -105,6 +107,8 @@ def create_app(
     repository = cloud_services.jobs if cloud_services else create_job_repository(database_path)
     if isinstance(repository, PostgresJobRepository):
         repository.verify_schema()
+        if cloud_services is None and source_health_postgres is None and os.environ.get(POSTGRES_OPT_IN) == "1":
+            source_health_postgres = postgres_reader(repository.database_url)
     else:
         repository.initialize()
     outreach_path = Path(outreach_database_path) if outreach_database_path else Path("data/outreach.db")
@@ -473,7 +477,8 @@ def create_app(
                 "companies": companies,
                 "scanned_companies": scanned_companies,
                 "paused_companies": paused_companies,
-                "source_health": load_source_health(source_health_path, enabled_sources=scanned_companies)
+                "source_health": load_source_health(source_health_path, enabled_sources=scanned_companies,
+                                                   postgres=source_health_postgres)
                 if not cloud_services else None,
                 "statuses": JOB_STATUSES,
                 "selected_status": "all" if not selected_statuses else selected_statuses[0],

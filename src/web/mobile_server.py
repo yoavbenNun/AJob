@@ -12,6 +12,7 @@ from src.resume.resume_parser import parse_resume
 from src.resume.safe_profile import load_safe_profile_json
 from src.web.mobile import MobileAccess, create_mobile_app
 from src.web.mobile_repository import MobileJobs
+from src.storage.postgres_source_coverage import POSTGRES_OPT_IN
 
 
 def configured_profile():
@@ -62,7 +63,9 @@ def main() -> int:
                                  manual_views_path=views if views and views.is_file() else None,
                                  shared_triage_path=shared,
                                  notes_path=notes if notes and notes.is_file() else None,
-                                 source_health_path=os.environ.get("AJOB_SOURCE_HEALTH_PATH")),
+                                 source_health_path=os.environ.get("AJOB_SOURCE_HEALTH_PATH"),
+                                 source_health_postgres=(jobs.postgres_coverage_reader()
+                                                         if os.environ.get(POSTGRES_OPT_IN) == "1" else None)),
                 host="127.0.0.1", port=8002, proxy_headers=False, access_log=False,
                 ws="none", server_header=False, date_header=False)
     return 0
