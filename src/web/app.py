@@ -27,6 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from src.web.security import LocalSecurityMiddleware
+from src.web.source_health import load_source_health
 from src.web.posting_preview import summarize_mobile_job as summarize_posting
 
 from src.applications.service import (
@@ -95,8 +96,11 @@ def create_app(
     strict_student_default: bool = False,
     reviewed_contact_evidence: Callable[[JobPosting], tuple[ReviewedContactEvidence, ...]] | None = None,
     contact_people_path: str | Path | None = None,
+    source_health_path: str | Path | None = None,
 ) -> FastAPI:
     """Create a local dashboard backed by the configured job repository."""
+    if source_health_path is None and cloud_services is None:
+        source_health_path = os.environ.get("AJOB_SOURCE_HEALTH_PATH")
     repository = cloud_services.jobs if cloud_services else create_job_repository(database_path)
     if isinstance(repository, PostgresJobRepository):
         repository.verify_schema()
@@ -467,6 +471,8 @@ def create_app(
                 "companies": companies,
                 "scanned_companies": scanned_companies,
                 "paused_companies": paused_companies,
+                "source_health": load_source_health(source_health_path, enabled_sources=scanned_companies)
+                if not cloud_services else None,
                 "statuses": JOB_STATUSES,
                 "selected_status": "all" if not selected_statuses else selected_statuses[0],
                 "selected_statuses": selected_statuses,

@@ -130,6 +130,8 @@ def compose_scan_summary(
         progress = f"{completed}/{expected} sources completed"
         message.replace_header("Subject", f'{message["Subject"]} | {progress}')
         coverage_detail = f"Coverage at report time: {progress}.\n"
+        if completed < expected:
+            coverage_detail += f"Sources not completed at report time: {expected - completed}.\n"
         if deferred:
             coverage_detail += f"Deferred during the latest attempt (rate-limit cooldown): {deferred}.\n"
     else:
@@ -139,6 +141,8 @@ def compose_scan_summary(
     if partial:
         if not notified_count and not profile_unavailable:
             coverage_detail += "Zero reported matches does not mean all sources were checked.\n"
+        coverage_detail += ("Sources may be retried during recovery; this email does not promise a retry "
+                            "or reflect its outcome.\n")
         coverage_detail += "Any later scan retry is not reflected in this email.\n"
     if profile_unavailable:
         details = "Discovered jobs are still available separately in All discoveries."
@@ -161,7 +165,8 @@ def compose_scan_summary(
             f"- {job.title} at {job.company}\n  {job.location}\n  {job.job_url}"
             for job in location_verified_jobs
         ) or "No new jobs have a verified eligible location."
-    eligibility_summary = (f"Possible matches requiring review: {possible_count}\n"
+    eligibility_summary = (f"Verified student matches: {notified_count}\n"
+                           f"Possible matches requiring review: {possible_count}\n"
                            if recommendations is not None else
                            "Eligibility not assessed; discovered roles require review.\n")
     if profile_unavailable:

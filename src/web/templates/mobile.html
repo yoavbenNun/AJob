@@ -10,6 +10,11 @@
   <p class="overline"><span aria-hidden="true" class="intro-dot"></span>Your job search</p>
   <h1 id="page-title">Job opportunities</h1>
   <p>Collected roles for your next move.</p>
+  {% if source_health and source_health.coverage %}
+  <p class="scan-coverage-line">Last reported scan: {{ source_health.coverage.completed }}/{{ source_health.coverage.expected }} sources complete{% if source_health.coverage.completed < source_health.coverage.expected %} (partial){% endif %} &middot; {{ source_health.slot }}</p>
+  {% else %}
+  <p class="scan-coverage-line">Latest scan coverage unavailable.</p>
+  {% endif %}
 </section>
 <nav class="views{% if shared_triage %} views--shared{% endif %}" aria-label="Job views" data-job-views>
   {% set tabs = stage_labels.items() if shared_triage else [('matches','Matches'),('possible','Possible'),('all','All discoveries')] %}
