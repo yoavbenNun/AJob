@@ -138,7 +138,7 @@ def _safe_employer_link(value: str) -> str:
 
 
 def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer=None, manual_views_path=None,
-                      shared_triage_path=None, notes_path=None, source_health_path=None):
+                      shared_triage_path=None, notes_path=None, source_health_path=None, source_health_postgres=None):
     """Private receiver; notes are opt-in for the installed owner workspace."""
     notes = MobileNotes(notes_path) if notes_path is not None else None
     notes_key = secrets.token_bytes(32) if notes else None
@@ -274,7 +274,7 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
                                         for job, _, _ in visible if job.id in visible_ids}
                     if manual_views_enabled else {},
                     total=len(matching), profile_available=profile is not None,
-                    source_health=load_source_health(source_health_path),
+                    source_health=load_source_health(source_health_path, postgres=source_health_postgres),
                     view=view, location=scope, status=status, company=company, q=query,
                     companies=sorted(company_options, key=str.casefold), statuses=JOB_STATUSES,
                     previous=link(selected_page - 1) if selected_page > 1 else "",

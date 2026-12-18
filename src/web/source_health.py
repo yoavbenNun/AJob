@@ -7,12 +7,14 @@ from src.scheduling.source_health_snapshot import count, coverage_counts, read_s
 STATES = {"full": "Completed", "partial": "Incomplete", "failed": "Failed", "deferred": "Deferred"}
 
 
-def load_source_health(path, *, enabled_sources=None):
-    """Only read an explicitly configured report, never inspect the job store."""
-    if not path:
+def load_source_health(path, *, enabled_sources=None, postgres=None):
+    """Project only operational reporting; default to the opt-in same-host file."""
+    if not path and postgres is None:
         return None
     try:
-        payload = read_snapshot(path)
+        payload = postgres.read(enabled_sources or ()) if postgres else read_snapshot(path)
+        if payload is None:
+            return None
         as_of = timestamp(payload.get("slot"))
         if not as_of:
             return None

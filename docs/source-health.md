@@ -28,7 +28,7 @@ unavailable; the count of configured employers is never treated as coverage.
 GitHub-hosted scanner storage is not shared with a local Windows dashboard. No
 transfer, login, launcher, schedule, or credential change is included here.
 For that topology, use the supplied-log workflow until an aggregate-only
-transport has been chosen and authorized.
+transport has been chosen and authorized. See [the optional PostgreSQL transport proposal](postgres-source-coverage-rollout.md) for that operator-only route.
 
 Only company names from the enabled configuration, statuses, UTC window times,
 counts, and streaks reach the snapshot. A retry does not reset a completed source

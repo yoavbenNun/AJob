@@ -178,3 +178,36 @@ def test_publisher_retains_retry_history_and_does_not_read_unrelated_store(tmp_p
     assert data["sources"]["Acme"]["raw"] == 8
     assert data["sources"]["Beta"]["raw"] == 0
     assert len(data["windows"]) == 1
+
+
+def test_postgres_view_uses_only_aggregate_reader_and_never_falls_back_to_file(tmp_path, monkeypatch):
+    class Reader:
+        available = True
+        requests = []
+        def read(self, sources):
+            self.requests.append(tuple(sources))
+            return example_snapshot() if self.available else None
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    reader = Reader()
+    snapshot = tmp_path / "old-file.json"
+    snapshot.write_text(json.dumps(example_snapshot()), encoding="utf-8")
+    app = create_app(tmp_path / "jobs-fixture.db", resume_directory=tmp_path,
+                     outreach_database_path=tmp_path / "contacts-fixture.db",
+                     application_database_path=tmp_path / "apps-fixture.db",
+                     personal_notes_database_path=tmp_path / "notes-fixture.db",
+                     notification_recipient_updater=None, source_health_path=snapshot,
+                     source_health_postgres=reader)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert "1/3 sources complete" in client.get("/").text
+        assert "Earnix" in reader.requests[0]
+        reader.available = False
+        assert "Latest scan coverage unavailable" in client.get("/").text
+    reader.available = True
+    host, owner = "demo.example.ts.net", "owner@example.test"
+    jobs = type("Jobs", (), {"list_all": lambda self: []})()
+    app = create_mobile_app(jobs, MobileAccess(host, owner), source_health_postgres=reader)
+    with TestClient(app, base_url="https://" + host, client=("127.0.0.1", 51800),
+                    headers={"tailscale-user-login": owner, "x-forwarded-proto": "https"}) as client:
+        assert "1/3 sources complete" in client.get("/").text
+        assert reader.requests[-1] == ()
