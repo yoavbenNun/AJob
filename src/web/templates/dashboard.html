@@ -68,6 +68,7 @@
         <details class="sources-menu">
           <summary class="{% if desktop_triage %}sources-button sources-button--glass{% else %}button secondary sources-button{% endif %}" aria-label="Show the {{ scanned_companies|length }} companies included in scans">Scanning {{ scanned_companies|length }} companies</summary>
           <div class="sources-popover" popover="auto">
+            {% if not cloud_mode %}{% include '_source_health.html' %}{% endif %}
             <strong>Companies included in every scan</strong>
             <p>These enabled sources are read by the scheduled and manual job scans.</p>
             <ul class="sources-list">{% for company_name in scanned_companies %}<li>{{ company_name }}</li>{% endfor %}</ul>
@@ -79,7 +80,6 @@
         {% endif %}
       </div>
     </section>
-    {% if not cloud_mode %}{% include '_source_health.html' %}{% endif %}
     <section class="stats-grid" aria-label="Job search overview">
       {% if desktop_triage %}
       {% set scope_suffix = '' if location_scope == 'israel' else '&location=' ~ location_scope %}

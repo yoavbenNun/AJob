@@ -1,5 +1,7 @@
 """One wake-up selects current DB work; late cron events never replay old scans."""
 import json
+import logging
+import os
 import time
 import signal
 
@@ -7,6 +9,10 @@ from src.notifications.durable_scan import deliver_batch
 from src.scrapers.budgeted_scan import DurableSummary, scan_with_budgets
 from src.storage.window_store import LeaseLost, WindowStore, utcnow
 from src.scheduling.alert_reporting import alert_exit_code
+from src.scheduling.source_health_snapshot import publish_window_snapshot
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 def _summary(store, slot):
@@ -28,6 +34,7 @@ def scheduled_tick(companies, repository, settings, *, recommendations=None,
     store = WindowStore(repository, clock)
     started = time.monotonic()
     scan_error = False
+    health_path = os.environ.get("AJOB_SOURCE_HEALTH_PATH")
     stopping = [False]
     previous_handler = signal.signal(signal.SIGTERM, lambda *_: stopping.__setitem__(0, True))
     try:
@@ -37,6 +44,7 @@ def scheduled_tick(companies, repository, settings, *, recommendations=None,
         claim = store.claim_window()
         if claim:
             slot, run_id, deadline = claim
+            deferred = ()
             available = (deadline - clock()).total_seconds() - 600
             if available < 60:
                 result = DurableSummary(status='failed', failures=1)
@@ -74,11 +82,19 @@ def scheduled_tick(companies, repository, settings, *, recommendations=None,
                         result.status = 'partial'
                 elif not remaining:
                     result.status = 'full'
+            enabled_names = [c.name for c in companies if c.enabled]
             try:
-                store.finish_window(run_id, result, [c.name for c in companies if c.enabled])
+                coverage = store.finish_window(run_id, result, enabled_names)
             except LeaseLost:
                 scan_error = True
                 print(json.dumps(dict(event='scan_ownership_lost', slot=slot, outcome='FINAL_FAILURE')))
+            else:
+                if health_path:
+                    try:
+                        publish_window_snapshot(health_path, slot, result.metrics,
+                                                [c.name for c in deferred], coverage, enabled_names)
+                    except (OSError, UnicodeError, ValueError, RecursionError):
+                        LOGGER.warning("Source health snapshot not published; scan and delivery results are unchanged")
             print(json.dumps(dict(event='scan_result', slot=slot, status=result.status,
                                   jobs_saved=result.jobs_saved, failures=result.failures)))
             scan_error = scan_error or result.status != 'full'

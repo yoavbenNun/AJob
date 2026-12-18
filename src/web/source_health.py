@@ -1,36 +1,10 @@
 """Read-only presentation of optional, aggregate scan health snapshots."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
-import json
-from pathlib import Path
+from src.scheduling.source_health_snapshot import count, coverage_counts, read_snapshot, timestamp
 
 
-MAX_SNAPSHOT_BYTES = 256 * 1024
 STATES = {"full": "Completed", "partial": "Incomplete", "failed": "Failed", "deferred": "Deferred"}
-
-
-def count(value):
-    return value if type(value) is int and 0 <= value <= 10_000_000 else None
-
-
-def timestamp(value):
-    try:
-        parsed = datetime.fromisoformat(value)
-        return parsed.astimezone(timezone.utc) if parsed.tzinfo is not None else None
-    except (TypeError, ValueError, OverflowError):
-        return None
-
-
-def coverage_counts(value):
-    if not isinstance(value, dict):
-        return None
-    completed, expected, deferred = (count(value.get(k)) for k in ("completed", "expected", "deferred"))
-    if completed is None or not expected or completed > expected:
-        return None
-    if deferred is not None and deferred > expected - completed:
-        return None
-    return {"completed": completed, "expected": expected, "deferred": deferred}
 
 
 def load_source_health(path, *, enabled_sources=None):
@@ -38,13 +12,7 @@ def load_source_health(path, *, enabled_sources=None):
     if not path:
         return None
     try:
-        with Path(path).open("rb") as handle:
-            data = handle.read(MAX_SNAPSHOT_BYTES + 1)
-        if len(data) > MAX_SNAPSHOT_BYTES:
-            return None
-        payload = json.loads(data)
-        if not isinstance(payload, dict) or payload.get("version") != 1:
-            return None
+        payload = read_snapshot(path)
         as_of = timestamp(payload.get("slot"))
         if not as_of:
             return None

@@ -227,6 +227,7 @@ class WindowStore(ScanStore):
             self.execute('UPDATE scan_runs SET status=?,finished_at=?,summary=? WHERE run_id=?', (summary.status, stamp(now), json.dumps(summary.counters()), run_id))
             self.execute("UPDATE scan_windows SET status=?,finished_at=?,lease_until=NULL,retry_at=?,error_type=? WHERE slot_key=? AND run_id=?", (summary.status, stamp(now), stamp(retry_at), '' if summary.status == 'full' else 'SourceFailureOrBudget', slot, run_id))
         self.scan_owner = None
+        return coverage
 
     def prepare_batch(self, slot):
         # An old failure summary must not consume discoveries from a later slot.

@@ -8,17 +8,15 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict
 import json
-import logging
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from src.config_loader import load_companies
-from src.web.source_health import count, coverage_counts, timestamp
+from src.scheduling.source_health_snapshot import (
+    coverage_counts, merge_attempt, sample_metrics, save_snapshot, summarize_windows, timestamp,
+)
 
 
-LOGGER = logging.getLogger(__name__)
 MAX_LOG_BYTES = 10 * 1024 * 1024
-STREAK_THRESHOLD = 3
 
 
 def events(lines):
@@ -43,34 +41,22 @@ def build_snapshot(logs, enabled_sources):
     coverage = {}
     for lines in logs:
         pending = {}
+        lost_slot = None
         for event in events(lines):
             kind = event.get("event")
             company = event.get("company")
             slot = timestamp(event.get("slot"))
             if kind in ("source_metrics", "source_deferred") and isinstance(company, str) and company in enabled_sources:
-                if kind == "source_deferred":
-                    pending[company] = {"status": "deferred", "raw": None, "passed": None, "new": None}
-                elif event.get("status") in ("full", "failed", "partial"):
-                    filtering = event.get("filtering")
-                    raw = count(event.get("discovered_unique"))
-                    passed = count(filtering.get("detail_passed")) if isinstance(filtering, dict) else None
-                    inserted = count(event.get("new_jobs_saved"))
-                    completed = event["status"] == "full"
-                    pending[company] = {
-                        "status": event["status"],
-                        "raw": raw,
-                        # The worker initializes these counters before collecting.
-                        # A zero in an incomplete attempt does not establish coverage.
-                        "passed": passed if raw is not None and (completed or passed) else None,
-                        "new": inserted if raw is not None and (completed or inserted) else None,
-                    }
+                sample = sample_metrics({"status": "deferred"} if kind == "source_deferred" else event)
+                if sample:
+                    pending[company] = sample
+            elif kind == "scan_ownership_lost":
+                lost_slot = slot
+                pending = {}
             elif kind == "scan_result":
-                if slot:
+                if slot and slot != lost_slot:
                     # Window retry skips sources that had already completed.
-                    rows = window_rows[slot]
-                    for name, row in pending.items():
-                        if rows.get(name, {}).get("status") != "full":
-                            rows[name] = row
+                    merge_attempt(window_rows[slot], pending)
                     coverage.pop(slot, None)  # don't retain a pre-retry numerator
                 pending = {}
             elif kind == "window_report":
@@ -84,35 +70,7 @@ def build_snapshot(logs, enabled_sources):
                     counts = coverage_counts(item.get("source_coverage"))
                     if key in window_rows and counts:
                         coverage[key] = counts
-    if not window_rows:
-        raise ValueError("No recognized scan results in the supplied logs.")
-    slots = sorted(window_rows)
-    latest = slots[-1]
-    rows = {}
-    for name in sorted(enabled_sources):
-        current = dict(window_rows[latest].get(name, {}))
-        last_success = next((slot for slot in reversed(slots)
-                             if window_rows[slot].get(name, {}).get("status") == "full"), None)
-        failures = zeros = 0
-        mode = None
-        for slot in reversed(slots):
-            row = window_rows[slot].get(name, {})
-            status = row.get("status")
-            observed = ("failure" if status in ("partial", "failed")
-                        else "zero" if status == "full" and row.get("raw") == 0 else None)
-            if observed is None or mode is not None and mode != observed:
-                break
-            mode = observed
-            failures += observed == "failure"
-            zeros += observed == "zero"
-        current.update(last_success=last_success.isoformat() if last_success else None,
-                       failure_streak=failures, zero_streak=zeros)
-        rows[name] = current
-        if failures >= STREAK_THRESHOLD:
-            LOGGER.warning("Source %s incomplete in %d consecutive observed scan windows", name, failures)
-        if zeros >= STREAK_THRESHOLD:
-            LOGGER.warning("Source %s returned zero in %d consecutive observed complete windows", name, zeros)
-    return {"version": 1, "slot": latest.isoformat(), "coverage": coverage.get(latest), "sources": rows}
+    return summarize_windows(window_rows, coverage, enabled_sources)
 
 
 def read_log(path):
@@ -136,16 +94,9 @@ def main(argv=None):
     try:
         companies = [company.name for company in load_companies(args.companies) if company.enabled]
         snapshot = build_snapshot((read_log(path) for path in args.logs), companies)
+        save_snapshot(args.output, snapshot)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
-    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=args.output.parent, delete=False) as handle:
-        temp_path = Path(handle.name)
-        json.dump(snapshot, handle, indent=2, ensure_ascii=False)
-        handle.write("\n")
-    try:
-        temp_path.replace(args.output)
-    finally:
-        temp_path.unlink(missing_ok=True)
     return 0
 
 

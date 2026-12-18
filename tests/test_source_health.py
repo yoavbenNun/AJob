@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from scripts.build_source_health import build_snapshot, main
 from src.notifications.email_notifier import compose_scan_summary, SmtpSettings
 from src.scrapers.budgeted_scan import DurableSummary
+from src.scheduling.source_health_snapshot import publish_window_snapshot
 from src.web.app import create_app
 from src.web.mobile import MobileAccess, create_mobile_app
 from src.web.source_health import load_source_health
@@ -160,3 +161,20 @@ def test_email_formats_coverage_and_separate_counts_without_sending():
     assert "Verified student matches: 0" in body
     assert "Possible matches requiring review: 0" in body
     assert "does not promise a retry" in body.replace("\n", " ")
+
+
+def test_publisher_retains_retry_history_and_does_not_read_unrelated_store(tmp_path):
+    path = tmp_path / "safe-source-report.json"
+    slot = START.isoformat()
+    base_counts = {"completed": 1, "expected": 2, "deferred": 1}
+    publish_window_snapshot(path, slot, [entry("Acme", "full", discovered_unique=8,
+                                              filtering={"detail_passed": 2}, new_jobs_saved=1)],
+                            ["Beta"], base_counts, ["Acme", "Beta"])
+    publish_window_snapshot(path, slot, [entry("Beta", "full", discovered_unique=0,
+                                              filtering={"detail_passed": 0}, new_jobs_saved=0)],
+                            [], {"completed": 2, "expected": 2, "deferred": 0}, ["Acme", "Beta"])
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["coverage"]["completed"] == 2
+    assert data["sources"]["Acme"]["raw"] == 8
+    assert data["sources"]["Beta"]["raw"] == 0
+    assert len(data["windows"]) == 1
