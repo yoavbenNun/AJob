@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from datetime import date
+from datetime import date, datetime, time
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -13,6 +13,7 @@ from src.filtering.job_filter import classify_job
 from src.location.commute import is_israel_or_remote_location
 from src.matching.eligibility import reviewable_student_feed_candidate
 from src.matching.resume_matcher import match_resume_to_job
+from src.matching.stage_a_decisions import decide
 from src.models import JobPosting, ResumeProfile
 
 DEFAULT = Path(__file__).resolve().parents[1] / "benchmarks" / "stage0_jobs.json"
@@ -56,21 +57,31 @@ def rate(numerator, denominator):
             "value": numerator / denominator if denominator else None}
 
 
-def evaluate(day, rows):
+def evaluate(day, rows, *, stage_a=False):
     class SnapshotDate(date):
         @classmethod
         def today(cls):
             return day
 
+    class SnapshotDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.combine(day, time(12), tzinfo=tz)
+
     outcomes = []
     # The production eligibility rule uses date.today(). Freeze it in the
     # standalone evaluator, not in the live scanner or web app.
-    with patch("src.matching.eligibility.date", SnapshotDate):
+    with patch("src.matching.eligibility.date", SnapshotDate), patch("src.matching.eligibility.datetime", SnapshotDateTime):
         for row in rows:
             job = JobPosting(**{key: row[key] for key in POSTING_FIELDS})
             decision = classify_job(job)
             bucket, score = "excluded", None
-            if is_israel_or_remote_location(job.location) and decision.relevant and reviewable_student_feed_candidate(job):
+            if stage_a:
+                classification, _ = decide(job, PROFILE)
+                bucket = {"relevant": "relevant", "possible": "needs_review"}.get(classification, "excluded")
+                if bucket == "relevant":
+                    score = match_resume_to_job(PROFILE, job).score
+            elif is_israel_or_remote_location(job.location) and decision.relevant and reviewable_student_feed_candidate(job):
                 result = match_resume_to_job(PROFILE, job)
                 if result.eligible:
                     bucket = {"student_eligible": "relevant", "potentially_eligible": "needs_review"}.get(
@@ -93,6 +104,13 @@ def evaluate(day, rows):
         "filter_recall": rate(sum(x[0]["label"] == "suitable" and x[1] for x in outcomes), counts["suitable"]),
         "borderline_to_needs_review": rate(sum(x[0]["label"] == "borderline" and x[2] == "needs_review"
                                                for x in outcomes), counts["borderline"]),
+        **({
+            "needs_review_noise": rate(sum(x[0]["label"] == "unsuitable" and x[2] == "needs_review"
+                                          for x in outcomes), pred["needs_review"]),
+            "needs_review_foreign": rate(sum(
+                x[0]["reason"] == "location" and x[2] == "needs_review"
+                for x in outcomes), pred["needs_review"]),
+        } if stage_a else {}),
         "manual_rejection_from_relevant": None,
     }
 
@@ -100,8 +118,9 @@ def evaluate(day, rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--snapshot", type=Path, default=DEFAULT)
+    parser.add_argument("--stage-a", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(evaluate(*load_snapshot(args.snapshot)), indent=2))
+    print(json.dumps(evaluate(*load_snapshot(args.snapshot), stage_a=args.stage_a), indent=2))
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ from src.location.commute import (
 )
 from src.matching.resume_matcher import match_resume_to_job
 from src.matching.eligibility import reviewable_student_feed_candidate, requires_prior_work_experience
+from src.matching.stage_a_decisions import enabled as stage_a_enabled, stored as stage_a_stored, reason as stage_a_reason
 from src.notifications.email_notifier import (
     EmailJobRecommendation,
     RecommendationUnavailable,
@@ -564,6 +565,21 @@ def _match_payload(job, result, commute, overall_eligible) -> dict:
 def _cloud_recommendations(
     summary,
 ) -> tuple[EmailJobRecommendation, ...] | RecommendationUnavailable | None:
+    if stage_a_enabled():
+        items = []
+        for job in summary.new_jobs:
+            classification, _ = stage_a_stored(job)
+            if job.status != "new" or classification not in ("relevant", "possible"):
+                continue
+            items.append(EmailJobRecommendation(
+                title=job.title, company=job.company,
+                location=resolve_job_destination(job.location, job.description),
+                job_url=job.job_url, score=None, eligible=True, reason="",
+                eligibility_status=("student_eligible" if classification == "relevant"
+                                    else "potentially_eligible"),
+                eligibility_reason=stage_a_reason(job),
+            ))
+        return tuple(items)
     encoded = os.getenv("CANDIDATE_PROFILE_JSON", "").strip()
     strict_student = os.getenv("AJOB_STRICT_STUDENT_FEED") == "1"
     if not encoded:

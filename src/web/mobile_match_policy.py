@@ -7,6 +7,7 @@ from threading import Lock
 
 from src.matching.eligibility import reviewable_student_feed_candidate
 from src.matching.resume_matcher import match_resume_to_job
+from src.matching.stage_a_decisions import enabled, stored
 
 @dataclass(frozen=True, slots=True)
 class Verdict:
@@ -24,6 +25,11 @@ class MobileMatchPolicy:
         self._lock = Lock()
 
     def verdict(self, job):
+        if enabled():
+            classification, _ = stored(job)
+            if job.status != "new":
+                return Verdict()
+            return Verdict(None, classification == "relevant", classification == "possible")
         if self._profile is None or not job.is_relevant:
             return Verdict()
         fields = (job.title, job.location, job.description, job.requirements)

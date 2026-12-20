@@ -10,6 +10,9 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
+from src.matching.stage_a_decisions import decide, enabled
+from src.resume.safe_profile import load_safe_profile_json
 from pathlib import Path
 import uuid
 
@@ -145,7 +148,19 @@ class ScanStore:
                 VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(job_url) DO NOTHING RETURNING id""", values).fetchone()
             if inserted:
                 job.id = int(inserted["id"])
+                if enabled() and detail_verified:
+                    encoded = os.getenv("CANDIDATE_PROFILE_JSON", "").strip()
+                    if encoded:
+                        profile = load_safe_profile_json(encoded).to_resume_profile()
+                        job.stage_a_classification, job.stage_a_reason = decide(job, profile)
+                        self.execute(
+                            "UPDATE job_postings SET stage_a_classification=?,stage_a_reason=? WHERE id=?",
+                            (job.stage_a_classification, job.stage_a_reason, job.id),
+                        )
                 payload = asdict(job)
+                if not enabled():
+                    payload.pop("stage_a_classification")
+                    payload.pop("stage_a_reason")
                 payload["discovered_at"] = job.discovered_at.isoformat()
                 self.execute("INSERT INTO notification_outbox(job_id,origin_slot,snapshot) VALUES (?,?,?)", (job.id, slot, json.dumps(payload)))
             else:

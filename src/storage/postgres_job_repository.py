@@ -308,4 +308,5 @@ def _job_from_row(row) -> JobPosting:
         description=row["description"], requirements=row["requirements"],
         source=row["source"], discovered_at=discovered_at,
         is_relevant=bool(row["is_relevant"]), status=row["status"],
+        **{key: row[key] for key in ("stage_a_classification", "stage_a_reason") if key in row.keys()},
     )

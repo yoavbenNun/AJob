@@ -1,0 +1,79 @@
+import json
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+from starlette.testclient import TestClient
+
+from scripts.stage0_benchmark import PROFILE
+from src.main import _cloud_recommendations
+from src.matching.stage_a_decisions import decide
+from src.models import JobPosting
+from src.storage.job_repository import JobRepository
+from src.storage.scan_store import ScanStore
+from src.web.app import create_app
+from src.web.mobile import MobileAccess, create_mobile_app
+from src.web.mobile_repository import MobileJobs
+
+
+@pytest.mark.parametrize("slug,title,requirements", [
+    ("f5.57b", "Backend Team Leader", "6+ years of professional software engineering experience; 2+ years leading a team."),
+    ("d7.375", "DevOps Team Leader", "7+ years of DevOps experience, including at least two years managing engineers."),
+    ("5c.471", "Software Development Team Leader", "3–5 years of proven team lead experience."),
+    ("e5.470", "Full-Stack Developer Maternity Leave Replacement 8 months", "1–2 years of hands-on software development experience. A degree in Computer Science or a related field."),
+])
+def test_earnix_not_possible(slug, title, requirements):
+    job = JobPosting(title, "Earnix", "Ramat Gan, Israel", f"https://earnix.com/career/{slug}/",
+                     "Build and maintain software products.", requirements)
+    assert decide(job, PROFILE) == ("excluded", "not_reviewable_student")
+
+
+def test_authoritative_record_shared_and_lifecycle_preserved(tmp_path, monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("AJOB_STAGE_A_DECISIONS", "1")
+    monkeypatch.setenv("CANDIDATE_PROFILE_JSON", json.dumps(dict(
+        location="Israel", skills=[], experience_skills=[], project_skills=[],
+        education_level="B.Sc. in Software Engineering (in progress)",
+    )))
+    db = tmp_path / "jobs.db"
+    repo = JobRepository(db)
+    repo.initialize()
+    with sqlite3.connect(db) as conn:
+        conn.execute("ALTER TABLE job_postings ADD COLUMN stage_a_classification text")
+        conn.execute("ALTER TABLE job_postings ADD COLUMN stage_a_reason text")
+    scan = ScanStore(repo)
+    scan.migrate()
+    job = JobPosting("Algorithm Developer Student", "Mobileye", "Jerusalem, Israel",
+                     "https://example.test/algorithm-student",
+                     "Develop automotive algorithms in C++ and Python.",
+                     "Currently studying Computer Science or Software Engineering. At least two years remaining until graduation.")
+    assert scan.save_discovery(job, "2026-12-18T11:17:00+02:00")
+    assert repo.get_by_id(job.id).stage_a_classification == "possible"
+    assert MobileJobs(sqlite_path=str(db)).get_by_id(job.id).stage_a_classification == "possible"
+    batch = scan.prepare_batch("2026-12-18T11:17:00+02:00")
+    result = _cloud_recommendations(SimpleNamespace(new_jobs=batch))
+    assert len(result) == 1 and result[0].eligibility_status == "potentially_eligible"
+    assert "Confirm" in result[0].eligibility_reason
+    other = JobPosting(job.title + " unclassified", "Example", "Jerusalem", "https://example.test/unclassified",
+                       job.description, job.requirements)
+    repo.save(other)
+    assert len(_cloud_recommendations(SimpleNamespace(new_jobs=[other]))) == 0
+    desktop = TestClient(create_app(db, notification_recipient_updater=None,
+                                    personal_notes_database_path=tmp_path / "notes.db"),
+                         base_url="http://127.0.0.1")
+    home = desktop.get("/?relevance=possible")
+    assert home.status_code == 200 and job.title in home.text and "Confirm the unresolved" in home.text
+    assert other.title not in home.text
+    host, owner = "demo.example.ts.net", "owner@example.test"
+    mobile_app = create_mobile_app(MobileJobs(sqlite_path=str(db)), MobileAccess(host, owner),
+                                   shared_triage_path=tmp_path / "desktop_job_triage.db")
+    with TestClient(mobile_app, base_url="https://" + host, client=("127.0.0.1", 51800),
+                    headers={"tailscale-user-login": owner, "x-forwarded-proto": "https"}) as phone:
+        listing = phone.get("/?view=possible")
+        assert listing.status_code == 200 and job.title in listing.text and "Confirm the unresolved" in listing.text
+        assert other.title not in listing.text
+    repo.update_status(job.id, "applied")
+    assert not scan.save_discovery(job, "2026-12-18T11:17:00+02:00")
+    assert repo.get_by_id(job.id).status == "applied"
+    assert not _cloud_recommendations(SimpleNamespace(new_jobs=scan.prepare_batch("2026-12-18T11:17:00+02:00")))
+    scan.close()

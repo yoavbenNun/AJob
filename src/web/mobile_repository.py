@@ -6,6 +6,7 @@ import sqlite3
 from threading import Lock
 from time import monotonic
 
+from src.matching.stage_a_decisions import enabled
 from src.models import JOB_STATUSES
 from src.storage.job_repository import _job_from_row as _sqlite_job
 from src.storage.postgres_job_repository import _job_from_row as _postgres_job
@@ -63,11 +64,12 @@ class MobileJobs:
         return sqlite3.connect(self._path.as_uri() + "?mode=ro", uri=True, timeout=5)
 
     def _select(self, suffix: str, params=()):
+        select = _SELECT if not enabled() else f"SELECT {_COLUMNS}, stage_a_classification, stage_a_reason FROM job_postings"
         if self._path is not None:
             with closing(self._connect_sqlite()) as connection:
                 connection.row_factory = sqlite3.Row
                 mapper = _sqlite_job
-                rows = connection.execute(_SELECT + suffix.replace("%s", "?"), params).fetchall()
+                rows = connection.execute(select + suffix.replace("%s", "?"), params).fetchall()
         else:
             import psycopg
             from psycopg.rows import dict_row
@@ -76,7 +78,7 @@ class MobileJobs:
                 connection.read_only = True
                 # Limit DB stalls; settings are transaction-local and do not write data.
                 connection.execute("SET LOCAL statement_timeout = '5s'")
-                rows = connection.execute(_SELECT + suffix, params).fetchall()
+                rows = connection.execute(select + suffix, params).fetchall()
                 mapper = _postgres_job
         return [mapper(row) for row in rows]
 

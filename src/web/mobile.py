@@ -17,6 +17,7 @@ from starlette.routing import Route
 
 from src.location.commute import classify_job_location, resolve_job_destination
 from src.web.mobile_match_policy import MobileMatchPolicy
+from src.matching.stage_a_decisions import enabled as stage_a_enabled, reason as stage_a_reason
 from src.web.mobile_job_summary import summarize_mobile_job
 from src.web.mobile_manual_views import MANUAL_VIEWS, ManualViews
 from src.models import JOB_STATUSES
@@ -168,7 +169,7 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
         old = legacy.get(job.id)
         if old:
             return old if old in ("matches", "possible") else None, None
-        if not place.eligible:
+        if not place.eligible and not stage_a_enabled():
             return None, None
         verdict = policy.verdict(job)
         return ("matches" if verdict.strict else "possible" if verdict.possible else None), verdict.score
@@ -273,7 +274,8 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
                     manual_view_tokens={job.id: manual_view_token(job.id, job.status)
                                         for job, _, _ in visible if job.id in visible_ids}
                     if manual_views_enabled else {},
-                    total=len(matching), profile_available=profile is not None,
+                    total=len(matching), profile_available=profile is not None or stage_a_enabled(),
+                    stage_a_reason=stage_a_reason if stage_a_enabled() else None,
                     source_health=load_source_health(source_health_path, postgres=source_health_postgres),
                     view=view, location=scope, status=status, company=company, q=query,
                     companies=sorted(company_options, key=str.casefold), statuses=JOB_STATUSES,
