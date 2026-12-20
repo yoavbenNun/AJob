@@ -19,6 +19,10 @@ import uuid
 from src.models import JobPosting
 from src.job_content import description_problem
 from src.urls import canonical_url
+from src.requisition_identity import earnix_comeet_position, earnix_url_candidates
+
+
+_EARNIX_LOCK_NAMESPACE = 0x9300B  # Earnix public Comeet tenant; not a credential.
 
 
 def now():
@@ -37,6 +41,7 @@ class ScanStore:
         self.lock_key = None
         self.transactions = 0
         self.statements = 0
+        self.requisition_aliases_avoided = 0
         if self.postgres:
             self.connection.autocommit = True
             self.connection.execute("SELECT set_config('statement_timeout','5000',false)")
@@ -132,6 +137,28 @@ class ScanStore:
     def validate_write(self):
         """Overridden by the scheduled scanner to fence an expired owner."""
 
+    def _earnix_alias_ids(self, job):
+        position = earnix_comeet_position(job.company, job.job_url)
+        if position is None:
+            return ()
+        if self.postgres:
+            # Serialize first inserts across alias URLs; the exact URL UNIQUE
+            # constraint alone cannot protect two different aliases. The
+            # two-int advisory namespace is separate from delivery-slot locks.
+            self.execute("SELECT pg_advisory_xact_lock(?,?)",
+                         (_EARNIX_LOCK_NAMESPACE, int(position.replace(".", ""), 16)))
+        candidates = self.execute(
+            "SELECT id,company,job_url FROM job_postings WHERE job_url=? OR "
+            "(LOWER(TRIM(company))=? AND (LOWER(job_url) LIKE ? OR LOWER(job_url) LIKE ?))",
+            (job.job_url, "earnix", *earnix_url_candidates(position)),
+        ).fetchall()
+        # An exact URL keeps its normal behavior, even with conflicting
+        # stored employer metadata. This resolver only handles alternate URLs.
+        if any(row["job_url"] == job.job_url for row in candidates):
+            return ()
+        return tuple(int(row["id"]) for row in candidates
+                     if earnix_comeet_position(row["company"], row["job_url"]) == position)
+
     def save_discovery(self, job, slot, *, detail_verified=True):
         job.job_url = canonical_url(job.job_url)
         if not job.job_url or job.discovered_at is None:
@@ -143,6 +170,13 @@ class ScanStore:
                   job.is_relevant if self.postgres else int(job.is_relevant), job.status)
         with self.transaction():
             self.validate_write()
+            alias_ids = self._earnix_alias_ids(job)
+            if alias_ids:
+                # A grounded duplicate is not a new discovery or an evidence
+                # refresh. Do not pick a survivor if history already has two.
+                job.id = alias_ids[0] if len(alias_ids) == 1 else None
+                self.requisition_aliases_avoided += 1
+                return False
             inserted = self.execute("""INSERT INTO job_postings
                 (title,company,location,job_url,description,requirements,source,discovered_at,is_relevant,status)
                 VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(job_url) DO NOTHING RETURNING id""", values).fetchone()

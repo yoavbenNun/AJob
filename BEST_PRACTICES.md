@@ -690,3 +690,8 @@ reusable lesson appears.
   not proof of hours, degree fit, or graduation timing. Test RTL marks,
   geresh and gender punctuation separately from confirmed eligibility and
   preserve explicit geography, full-time and experience exclusions.
+
+- A cross-host requisition match must bind the ATS tenant and position to
+  employer-provided public evidence. A slug, display/custom ID, or title is not
+  sufficient. Preserve the first stored row and outbox on alias sightings, and
+  never pick an arbitrary historical survivor when multiple rows already match.

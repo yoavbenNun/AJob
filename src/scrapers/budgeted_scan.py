@@ -200,7 +200,7 @@ def scan_with_budgets(companies, store, run_id, slot, *, source_seconds=300,
             source_deadline = min(deadline, source_started + source_seconds)
             metrics = dict(company=company.name, http_seconds=0.0, processing_seconds=0.0,
                            db_seconds=0.0, db_calls=0, no_op_updates_avoided=0, status="failed",
-                           new_jobs_saved=0, existing_jobs_seen=0,
+                           new_jobs_saved=0, existing_jobs_seen=0, requisition_aliases_avoided=0,
                            filtering=dict(preliminary_passed=0, preliminary_rejected=0,
                                           detail_passed=0, detail_rejected=0, invalid_description_retained=0,
                                           rejected_by_reason=dict(role_type=0, seniority_marker=0,
@@ -265,14 +265,18 @@ def scan_with_budgets(companies, store, run_id, slot, *, source_seconds=300,
                         if accepted:
                             job.is_relevant = True
                             summary.jobs_relevant += int(detail_verified)
+                            before_aliases = store.requisition_aliases_avoided
                             inserted = (store.save_discovery(job, slot) if detail_verified
                                         else store.save_discovery(job, slot, detail_verified=False))
                             if inserted:
                                 summary.new_jobs.append(job)
                                 metrics['new_jobs_saved'] += 1
+                            elif store.requisition_aliases_avoided != before_aliases:
+                                metrics['requisition_aliases_avoided'] += 1
                             else:
                                 metrics['existing_jobs_seen'] += 1
-                            known.add(job.job_url)
+                            if store.requisition_aliases_avoided == before_aliases:
+                                known.add(job.job_url)
                             if identity:
                                 amazon_urls.setdefault(identity, job.job_url)
                             if apple_identity:

@@ -668,3 +668,31 @@ def test_closure_update_failure_rolls_back_audit(store):
     assert result['checks_failed'] == 1
     assert store.repository.get_by_id(item.id).status == 'new'
     assert not store.execute('SELECT * FROM job_closure_dismissals').fetchall()
+
+
+def test_concurrent_earnix_alias_discoveries_persist_once(repository):
+    # Different URLs bypass a unique-URL constraint, so race independent
+    # connections and assert there is still only one row and alert snapshot.
+    urls = (
+        "https://earnix.com/career/36.57c/automation-engineer-student-position",
+        "https://www.comeet.com/jobs/earnix/93.00B/automation-engineer---student-position/36.57C",
+    )
+    ready = Barrier(2, timeout=10)
+
+    def discover(url):
+        store = ScanStore(repository)
+        try:
+            posting = JobPosting("Automation Engineer - Student Position", "Earnix", "Ramat Gan, Israel", url)
+            ready.wait()
+            inserted = store.save_discovery(posting, "synthetic-collision")
+            return inserted, posting.id
+        finally:
+            store.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(discover, urls))
+    assert sorted(inserted for inserted, _ in results) == [False, True]
+    assert len({job_id for _, job_id in results}) == 1
+    assert len(repository.list_all()) == 1
+    with repository._connect() as connection:
+        assert connection.execute("SELECT count(*) AS n FROM notification_outbox").fetchone()["n"] == 1
