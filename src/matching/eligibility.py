@@ -2,6 +2,7 @@
 
 import re
 from calendar import monthrange
+from decimal import Decimal
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -203,7 +204,7 @@ def candidate_is_studying(resume: ResumeProfile) -> bool:
 
 def _remaining_studies(clause: str, resume: ResumeProfile, today: date):
     requirement = re.search(
-        r'\b(\d+|one|two|three|four|five|six)(?:\s+|\s*-\s*)(?:(?:full|academic)\s+)?'
+        r'(?<![\d.])(\d+(?:[.,]\d+)?|one|two|three|four|five|six)(?:\s+|\s*-\s*)(?:(?:full|academic)\s+)?'
         r'(years?|semesters?|terms?)\s+(?:(?:of\s+)?(?:studies|study|your degree)\s+)?'
         r'(?:remaining|left|(?:until|till|before|to)\s+(?:your\s+)?graduation)\b',
         clause,
@@ -211,10 +212,12 @@ def _remaining_studies(clause: str, resume: ResumeProfile, today: date):
     if not requirement:
         return None
     number, unit = requirement.groups()
-    count = int(number) if number.isdigit() else {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6}[number]
+    count = Decimal(number.replace(',', '.')) if number[0].isdigit() else {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6}[number]
     if unit.startswith('year') and not re.search(r'graduat|degree|stud', clause):
         return None
     if not unit.startswith('year'):
+        if count != int(count):
+            return False, 'Confirm the fractional academic term requirement.'
         stated = re.search(r'\b(?:(at least|minimum)\s+)?(\d+)\s+(?:(?:full|academic)\s+)?'
                            r'(semesters?|terms?)\s+(?:remaining|left)\b',
                            _normalize(resume.education + '\n' + resume.summary))
@@ -236,8 +239,13 @@ def _remaining_studies(clause: str, resume: ResumeProfile, today: date):
             earliest, latest = date(year, 1, 1), date(year, 12, 31)
         else:
             return False, f'{count} years until graduation required; graduation date is not documented.'
-        required = date(today.year + count, today.month,
-                        min(today.day, monthrange(today.year + count, today.month)[1]))
+        months = count * 12
+        if months != int(months):
+            return False, 'Confirm the exact date for the fractional years of study required.'
+        offset = today.month - 1 + int(months)
+        target_year, target_month = today.year + offset // 12, offset % 12 + 1
+        required = date(target_year, target_month,
+                        min(today.day, monthrange(target_year, target_month)[1]))
     except ValueError:
         return False, 'Graduation date could not be verified against the remaining-study requirement.'
     if latest < required:
@@ -329,7 +337,7 @@ def has_verified_part_time_hours(job: JobPosting) -> bool:
     if full_time or re.search(r"\b(?:not available|not offered|not eligible) (?:on a |for )?part[ -]time\b", body):
         return False
     return bool(re.search(
-        r'(?m)^(?:(?:time type|employment type|job type)\s*:\s*)?part[ -]time[.!]?\s*$|'
+        r'(?m)^(?:(?:time type|employment type|job type)\s*:\s*)?part[ -]time(?:[.!]?\s*$|\s*,\s*(?:[1-3](?:\s*[-–]\s*[1-3])?\s+days?|(?:[1-2]\d|30)\s+hours?)\s+per week\b)|'
         r'\bpart[ -]time (?:position|role|job|internship|student)\b|\bמשרה חלקית\b|'
         r'\b(?:available|availability|work(?:ing)?)\s*(?:(?:for|of|minimum of)\s+)?'
         r'(?:[1-3]|one|two|three)\s+days?\s+(?:per|a)\s+week\b|'
@@ -349,6 +357,22 @@ _FULL_TIME_OR_NO_PART_TIME = re.compile(
     r"|משרה מלאה"
 )
 
+def credible_student_listing_only(job: JobPosting) -> bool:
+    """A domain-specific student title can justify review, never eligibility."""
+    title = _normalize(job.title)
+    qualifications = clean_job_text(job.requirements)
+    evidence = "\n".join((title, qualifications)).casefold()
+    return (
+        not clean_job_text(job.description).strip()
+        and bool(re.search(r"\b(?:software engineering|computer science|embedded software) student\b", title))
+        and not re.search(r"\b(?:senior|staff|principal|manager|team lead(?:er)?|director)\b", title)
+        and (not qualifications or not description_problem(qualifications))
+        and not _FULL_TIME_OR_NO_PART_TIME.search(evidence)
+        and not re.search(STUDENT_EXCLUSION, evidence)
+        and not requires_prior_work_experience(job)
+    )
+
+
 def credible_student_role_without_verified_requirements(job: JobPosting) -> bool:
     """An explicitly student-titled computing job with substantive technical duties."""
     title = _normalize(job.title)
@@ -360,7 +384,7 @@ def credible_student_role_without_verified_requirements(job: JobPosting) -> bool
         and not re.search(r"\b(?:senior|staff|principal|manager|team lead(?:er)?|director)\b", title)
         and not description_problem(duties)
         and bool(re.search(r"\b(?:develop|build|implement|test|design|maintain)\b[^.\n]{0,95}"
-                           r"\b(?:software|algorithms?|code|python|programs?)\b", duties.casefold()))
+                           r"\b(?:software|algorithms?|code|python|programs?|firmware)\b", duties.casefold()))
         and not _FULL_TIME_OR_NO_PART_TIME.search(evidence)
         and not requires_prior_work_experience(job)
     )
@@ -401,7 +425,7 @@ def assess_student_eligibility(resume: ResumeProfile, job: JobPosting) -> tuple[
     for source, initial in ((job.description, 'unknown'), (job.requirements, 'required')):
         mode = initial
         normalized = _normalize(clean_job_text(source))
-        for clause in re.split(r'[\n;.]|\s+but\s+', normalized):
+        for clause in re.split(r'[\n;]|(?<!\d)\.|\.(?!\d)|\s+but\s+', normalized):
             clause = clause.strip(' -•\t')
             if not clause:
                 continue
