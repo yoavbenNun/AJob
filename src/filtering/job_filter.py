@@ -6,6 +6,9 @@ from urllib.parse import urlsplit
 
 from src.models import JobPosting
 from src.matching.eligibility import explicit_computing_student_role, student_acceptance_evidence
+from src.matching.hebrew_student_title import (
+    hebrew_senior_title, hebrew_student_title_conflict, is_hebrew_computing_student_title,
+)
 
 
 SOFTWARE_TERMS = (
@@ -89,8 +92,13 @@ class FilterDecision:
 def classify_job(job: JobPosting) -> FilterDecision:
     """Classify a role using title plus enriched detail-page evidence."""
     potential = _software_prefilter_job(job)
+    hebrew_title = is_hebrew_computing_student_title(job.title)
+    if hebrew_title and hebrew_student_title_conflict(job.title, job.description, job.requirements):
+        return FilterDecision(False, "title or requirements contradict a student software role")
     if not _senior_title(_normalize(job.title), job) and explicit_computing_student_role(job):
         return FilterDecision(True, "job explicitly accepts computing students")
+    if hebrew_title:
+        return FilterDecision(True, "explicit computing student title merits eligibility review")
     if not potential.relevant:
         return potential
 
@@ -230,6 +238,7 @@ def prefilter_job(job: JobPosting) -> FilterDecision:
     title = _normalize(job.title)
     if not _senior_title(title, job) and (
         re.search(r"\b(?:student|intern|internship|סטודנט(?:ית|ים|יות)?)\b", title)
+        or is_hebrew_computing_student_title(job.title)
         or explicit_computing_student_role(job)
     ):
         return FilterDecision(True, "student role merits checking study requirements")
@@ -237,7 +246,7 @@ def prefilter_job(job: JobPosting) -> FilterDecision:
 
 
 def _senior_title(title: str, job: JobPosting) -> bool:
-    return bool(any(_contains_phrase(title, term) for term in SENIOR_TERMS)
+    return bool(hebrew_senior_title(title) or any(_contains_phrase(title, term) for term in SENIOR_TERMS)
                 or re.search(r"\b(?:iii|iv)\b", title)
                 or (re.search(r"\bii\b", title) and not needs_google_early_evidence(job)))
 

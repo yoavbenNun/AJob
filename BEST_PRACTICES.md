@@ -685,3 +685,8 @@ reusable lesson appears.
 - Scan coverage snapshots must distinguish an absent observation or a deferred
   retry from zero listings. Preserve fully observed sources across attempts in
   the same window, and display only timestamped sanitized aggregates.
+
+- Treat an anchored Hebrew/mixed computing-student title as review evidence,
+  not proof of hours, degree fit, or graduation timing. Test RTL marks,
+  geresh and gender punctuation separately from confirmed eligibility and
+  preserve explicit geography, full-time and experience exclusions.

@@ -6,8 +6,11 @@ from src.location.commute import classify_job_location, resolve_job_destination
 from src.matching.eligibility import credible_student_role_without_verified_requirements, reviewable_student_feed_candidate
 from src.matching.resume_matcher import match_resume_to_job
 from src.matching.eligibility import credible_student_listing_only, has_verified_part_time_hours
-from src.matching.eligibility import _FULL_TIME_OR_NO_PART_TIME, requires_prior_work_experience
+from src.matching.eligibility import STUDENT_EXCLUSION, _FULL_TIME_OR_NO_PART_TIME, requires_prior_work_experience
 from src.job_content import clean_job_text, description_problem
+from src.matching.hebrew_student_title import (
+    hebrew_senior_title, hebrew_student_title_conflict, is_hebrew_computing_student_title,
+)
 
 LABELS = {
     ("relevant", "verified_student"): "Student eligibility supported by the posting.",
@@ -30,12 +33,20 @@ def decide(job, profile):
     place = classify_job_location(resolve_job_destination(job.location, job.description))
     if not place.eligible:
         return "excluded", "location_not_eligible"
-    if re.search(r"\b(?:senior|staff engineer|principal|manager|team lead(?:er)?|director)\b", job.title, re.I):
+    if hebrew_senior_title(job.title) or re.search(
+        r"\b(?:senior|staff engineer|principal|manager|team lead(?:er)?|director)\b", job.title, re.I
+    ):
         return "excluded", "not_reviewable_student"
     qualifications = clean_job_text(job.requirements).casefold()
     if _FULL_TIME_OR_NO_PART_TIME.search("\n".join((
         job.title.casefold(), clean_job_text(job.description).casefold(), qualifications,
     ))) or requires_prior_work_experience(job):
+        return "excluded", "not_reviewable_student"
+    hebrew_title = is_hebrew_computing_student_title(job.title)
+    if hebrew_title and (
+        hebrew_student_title_conflict(job.title, clean_job_text(job.description), qualifications)
+        or re.search(STUDENT_EXCLUSION, qualifications)
+    ):
         return "excluded", "not_reviewable_student"
     # Restrict linked-degree alternatives to real job detail and adjacent applicant
     # qualifications; a distant department name cannot establish student eligibility.
@@ -55,7 +66,7 @@ def decide(job, profile):
     explicit = reviewable_student_feed_candidate(job) or detailed_enrollment
     credible_title_and_duties = credible_student_role_without_verified_requirements(job)
     listing_only = credible_student_listing_only(job)
-    if not explicit and not credible_title_and_duties and not listing_only:
+    if not (explicit or credible_title_and_duties or listing_only or hebrew_title):
         return "excluded", "not_reviewable_student"
     match = match_resume_to_job(profile, job)
     if not match.eligible or match.eligibility_status == "ineligible":
