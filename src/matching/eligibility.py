@@ -349,6 +349,23 @@ _FULL_TIME_OR_NO_PART_TIME = re.compile(
     r"|משרה מלאה"
 )
 
+def credible_student_role_without_verified_requirements(job: JobPosting) -> bool:
+    """An explicitly student-titled computing job with substantive technical duties."""
+    title = _normalize(job.title)
+    duties = clean_job_text(job.description)
+    evidence = "\n".join((title, duties, clean_job_text(job.requirements))).casefold()
+    return (
+        bool(re.search(r"\bstudent\b", title))
+        and bool(re.search(r"\b(?:software|algorithms?|programming|developer|computer science)\b", title))
+        and not re.search(r"\b(?:senior|staff|principal|manager|team lead(?:er)?|director)\b", title)
+        and not description_problem(duties)
+        and bool(re.search(r"\b(?:develop|build|implement|test|design|maintain)\b[^.\n]{0,95}"
+                           r"\b(?:software|algorithms?|code|python|programs?)\b", duties.casefold()))
+        and not _FULL_TIME_OR_NO_PART_TIME.search(evidence)
+        and not requires_prior_work_experience(job)
+    )
+
+
 def reviewable_student_feed_candidate(job: JobPosting) -> bool:
     """A missing schedule is not a bar, but a known full-time schedule is."""
     evidence = "\n".join((job.title, clean_job_text(job.description), clean_job_text(job.requirements)))

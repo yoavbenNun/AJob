@@ -323,4 +323,5 @@ def _job_from_row(row: sqlite3.Row) -> JobPosting:
         discovered_at=_parse_timestamp(row["discovered_at"]),
         is_relevant=bool(row["is_relevant"]),
         status=row["status"],
+        **{key: row[key] for key in ("stage_a_classification", "stage_a_reason") if key in row.keys()},
     )

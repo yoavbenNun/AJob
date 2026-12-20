@@ -40,6 +40,7 @@ from src.applications.service import (
 )
 from src.config_loader import load_companies
 from src.matching.resume_matcher import match_resume_to_job
+from src.matching.stage_a_decisions import enabled as stage_a_enabled, reason as stage_a_reason, stored as stage_a_stored
 from src.matching.eligibility import (
     reviewable_student_feed_candidate,
     requires_prior_work_experience,
@@ -219,7 +220,7 @@ def create_app(
         except (OSError, ValueError, RecursionError):
             return {}
 
-    triage_enabled = not cloud_services and strict_student
+    triage_enabled = not cloud_services and (strict_student or stage_a_enabled())
     triage_labels = {"relevant": "Relevant roles", "possible": "Needs review",
                      "reviewed": "Reviewed", "applied": "Applied"}
     triage_db = notes_path.parent / "desktop_job_triage.db" if triage_enabled else None
@@ -252,6 +253,9 @@ def create_app(
             return choice
         if manual is not None:
             return {"matches": "relevant", "possible": "possible"}.get(manual)
+        if stage_a_enabled():
+            classification, _ = stage_a_stored(job)
+            return classification if classification in ("relevant", "possible") else None
         if candidate and result is not None and result.eligible:
             return {"student_eligible": "relevant", "potentially_eligible": "possible"}.get(result.eligibility_status)
         return None
@@ -262,6 +266,8 @@ def create_app(
         manual = phone.get(job.id)
         if job.status != "new" or choice or manual is not None:
             return triage_stage(job, manual, choice, None, False)
+        if stage_a_enabled():
+            return triage_stage(job, None, None, None, False)
         destination = resolve_job_destination(job.location, job.description)
         if not (job.is_relevant and classify_job_location(destination).eligible
                 and reviewable_student_feed_candidate(job)):
@@ -412,7 +418,7 @@ def create_app(
             }
         # The private local dashboard follows the same Matches/Possible rules
         # as the iPhone. Do not change the hosted dashboard or scanner behavior.
-        local_parity = not cloud_services and strict_student
+        local_parity = not cloud_services and (strict_student or stage_a_enabled())
         buckets = {}
         if local_parity:
             overrides = private_dashboard_views()
@@ -504,6 +510,7 @@ def create_app(
                 "resume_updated": resume_updated,
                 "resume_error": resume_errors.get(resume_error, ""),
                 "job_matches": job_matches,
+                "stage_a_reason": stage_a_reason if stage_a_enabled() else None,
                 "strict_student_feed": strict_student,
                 "candidate_profile_available": active_profile is not None,
                 "resume_match_failed_ids": resume_match_failed_ids,

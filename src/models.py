@@ -40,6 +40,8 @@ class JobPosting:
     id: int | None = None
     is_relevant: bool = True
     status: str = "new"
+    stage_a_classification: str | None = None
+    stage_a_reason: str | None = None
 
     def __post_init__(self) -> None:
         if self.discovered_at is None:

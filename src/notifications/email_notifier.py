@@ -19,7 +19,7 @@ class EmailJobRecommendation:
     company: str
     location: str
     job_url: str
-    score: int
+    score: int | None
     eligible: bool
     reason: str
     eligibility_status: str = 'student_eligible'
@@ -151,10 +151,11 @@ def compose_scan_summary(
         for status, heading in (('student_eligible', 'Student eligible'),
                                 ('potentially_eligible', 'Possible Matches — confirm eligibility')):
             entries = [
-                f"- {item.score}/100 - {item.title} at {item.company}\n"
+                (f"- {item.score}/100 - " if item.score is not None else "- ")
+                + f"{item.title} at {item.company}\n"
                 f"  {item.location} | {heading}\n"
                 f"  {item.eligibility_reason}\n  {item.reason}\n  {item.job_url}"
-                for item in sorted(recommendations, key=lambda item: item.score, reverse=True)
+                for item in sorted(recommendations, key=lambda item: item.score if item.score is not None else -1, reverse=True)
                 if item.eligibility_status == status
             ]
             if entries:
