@@ -53,6 +53,8 @@ jobs:
       # Default to verified matches for this owner's scheduled feed. An explicit
       # repository variable of 0 restores legacy matching without a code change.
       AJOB_STRICT_STUDENT_FEED: ${{ vars.AJOB_STRICT_STUDENT_FEED == '0' && '0' || '1' }}
+      # Only explicit opt-in enables the decision path; never sourced from a secret.
+      AJOB_STAGE_A_DECISIONS: ${{ vars.AJOB_STAGE_A_DECISIONS == '1' && '1' || '0' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -84,12 +86,12 @@ jobs:
           -e GITHUB_REPOSITORY -e GITHUB_RUN_ID -e GITHUB_RUN_ATTEMPT
           -e GITHUB_REF -e GITHUB_EVENT_NAME -e GITHUB_WORKFLOW_REF
           -e CANDIDATE_PROFILE_JSON
-          -e AJOB_STRICT_STUDENT_FEED
+          -e AJOB_STRICT_STUDENT_FEED -e AJOB_STAGE_A_DECISIONS
           ai-job-search-agent python -m src.main scheduled-tick
       - name: Publish business status independently of workflow result
         if: ${{ always() }}
         run: >-
-          docker run --rm -e DATABASE_URL
+          docker run --rm -e DATABASE_URL -e AJOB_STAGE_A_DECISIONS
           -e AJOB_SCAN_ALERT_DEDUP -e GITHUB_TOKEN -e GITHUB_ACTIONS
           -e GITHUB_REPOSITORY -e GITHUB_RUN_ID -e GITHUB_RUN_ATTEMPT
           -e GITHUB_REF -e GITHUB_EVENT_NAME -e GITHUB_WORKFLOW_REF

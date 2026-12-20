@@ -63,6 +63,8 @@ jobs:
             'b184b89e3c1075f22f6b71575b6fc20d4972b3cfd3b23322ca6fd596dcaef167  DejaVuSans-Bold.ttf' | sha256sum --check
       - name: Run full suite with preinstalled Chromium and WebKit
         timeout-minutes: 20
+        env:
+          AJOB_TEST_REHEARSAL_PG: ${{ job.services.postgres.id }}
         run: |
           # Host networking preserves loopback PostgreSQL and the disposable
           # host-networked PostgREST gateway used by the integration tests.
@@ -71,7 +73,7 @@ jobs:
             -v "$RUNNER_TEMP/ajob-ci-fonts:/usr/share/fonts/truetype/dejavu:ro" \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$(readlink -f "$(command -v docker)"):/usr/local/bin/docker:ro" \
-            -e AJOB_TEST_POSTGRES_DSN -e AJOB_TEST_DATA_API_GATEWAY \
+            -e AJOB_TEST_POSTGRES_DSN -e AJOB_TEST_DATA_API_GATEWAY -e AJOB_TEST_REHEARSAL_PG \
             mcr.microsoft.com/playwright/python:v1.65.0-noble@sha256:f9294526294a7bdfb8ca8aa7d815c049125a10e73b65d47fb9a80f5d74f284a6 \
             bash -euo pipefail -c '
               python -c "import sys; assert sys.version_info[:2] == (3, 12)"
