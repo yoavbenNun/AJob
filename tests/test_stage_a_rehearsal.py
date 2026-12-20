@@ -9,7 +9,7 @@ import re
 import socketserver
 import subprocess
 from threading import Barrier, Thread
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from uuid import uuid4
 
 import psycopg
@@ -109,7 +109,7 @@ def test_disposable_stage_a_rehearsal(cluster, tmp_path, monkeypatch):
         ).fetchone()[0]
 
     def scoped(role, uri=dsn):
-        return uri + ("&" if "?" in uri else "?") + urlencode({"options": "-c role=a95_" + role})
+        return uri + ("&" if "?" in uri else "?") + urlencode({"options": "-c role=a95_" + role}, quote_via=quote)
 
     slot = "2026-12-18T11:17:00+02:00"
     title = "Software Engineering Student"
