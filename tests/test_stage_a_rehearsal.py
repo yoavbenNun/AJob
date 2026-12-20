@@ -156,6 +156,7 @@ def test_disposable_stage_a_rehearsal(cluster, tmp_path, monkeypatch):
         assert scanner.execute("SELECT count(*) AS n FROM notification_outbox").fetchone()["n"] == 1
         snapshot = scanner.execute("SELECT snapshot FROM notification_outbox").fetchone()["snapshot"]
         assert profile_marker not in str(snapshot)
+        assert profile_marker not in str(scanner.execute("SELECT to_jsonb(j) AS row FROM job_postings j").fetchone()["row"])
     finally:
         scanner.close()
 
@@ -180,7 +181,7 @@ def test_disposable_stage_a_rehearsal(cluster, tmp_path, monkeypatch):
         jobs = MobileJobs(sqlite_path=str(tmp_sqlite))
         jobs._path, jobs._dsn = None, scoped("mobile")
         host, owner = "rehearsal.example.ts.net", "owner@example.test"
-        app = create_mobile_app(jobs, MobileAccess(host, owner),
+        app = create_mobile_app(jobs, MobileAccess(host, owner), status_writer=jobs.postgres_status_writer(),
                                 shared_triage_path=tmp_path / "triage.db")
         return jobs, TestClient(app, base_url="https://" + host, client=("127.0.0.1", 51800),
                                 headers={"tailscale-user-login": owner, "x-forwarded-proto": "https"})
@@ -188,7 +189,14 @@ def test_disposable_stage_a_rehearsal(cluster, tmp_path, monkeypatch):
     with client:
         result = client.get("/?view=possible")
         assert result.status_code == 200 and title in result.text and "Confirm part-time hours" in result.text
-    assert jobs.postgres_status_writer()(job_id, "applied", "new")
+        detail = client.get(f"/jobs/{job_id}")
+        assert detail.status_code == 200
+        token = re.search(r'name="csrf_token" value="([0-9a-f]{64})"', detail.text)
+        assert token
+        response = client.post(f"/jobs/{job_id}/status",
+                               data={"csrf_token": token[1], "status": "applied", "expected": "new"},
+                               headers={"origin": "https://rehearsal.example.ts.net"}, follow_redirects=False)
+        assert response.status_code == 303
     assert desktop_repo.get_by_id(job_id).status == "applied"
     assert mobile()[0].get_current(job_id).status == "applied"
     assert PersonalNotesRepository(notes).for_jobs([job_id]) == {job_id: "synthetic persistent note"}
