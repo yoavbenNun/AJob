@@ -7,7 +7,7 @@ from starlette.testclient import TestClient
 
 from scripts.stage0_benchmark import PROFILE
 from src.main import _cloud_recommendations
-from src.matching.stage_a_decisions import decide
+from src.matching.stage_a_decisions import decide, reason
 from src.models import JobPosting
 from src.storage.job_repository import JobRepository
 from src.storage.scan_store import ScanStore
@@ -28,7 +28,12 @@ def test_earnix_not_possible(slug, title, requirements):
     assert decide(job, PROFILE) == ("excluded", "not_reviewable_student")
 
 
-def test_authoritative_record_shared_and_lifecycle_preserved(tmp_path, monkeypatch):
+@pytest.mark.parametrize("title,requirements", [
+    ("Algorithm Developer Student",
+     "Currently studying Computer Science or Software Engineering. At least two years remaining until graduation."),
+    ("מפתח/ת תוכנה – משרת סטודנט/ית (מ/נ)", "Programming in Python and C++."),
+])
+def test_authoritative_record_shared_and_lifecycle_preserved(tmp_path, monkeypatch, title, requirements):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("AJOB_STAGE_A_DECISIONS", "1")
     monkeypatch.setenv("CANDIDATE_PROFILE_JSON", json.dumps(dict(
@@ -43,17 +48,17 @@ def test_authoritative_record_shared_and_lifecycle_preserved(tmp_path, monkeypat
         conn.execute("ALTER TABLE job_postings ADD COLUMN stage_a_reason text")
     scan = ScanStore(repo)
     scan.migrate()
-    job = JobPosting("Algorithm Developer Student", "Mobileye", "Jerusalem, Israel",
+    job = JobPosting(title, "Example", "Jerusalem, Israel",
                      "https://example.test/algorithm-student",
                      "Develop automotive algorithms in C++ and Python.",
-                     "Currently studying Computer Science or Software Engineering. At least two years remaining until graduation.")
+                     requirements)
     assert scan.save_discovery(job, "2026-12-18T11:17:00+02:00")
     assert repo.get_by_id(job.id).stage_a_classification == "possible"
     assert MobileJobs(sqlite_path=str(db)).get_by_id(job.id).stage_a_classification == "possible"
     batch = scan.prepare_batch("2026-12-18T11:17:00+02:00")
     result = _cloud_recommendations(SimpleNamespace(new_jobs=batch))
     assert len(result) == 1 and result[0].eligibility_status == "potentially_eligible"
-    assert "Confirm" in result[0].eligibility_reason
+    assert result[0].eligibility_reason == reason(job)
     other = JobPosting(job.title + " unclassified", "Example", "Jerusalem", "https://example.test/unclassified",
                        job.description, job.requirements)
     repo.save(other)
@@ -62,7 +67,7 @@ def test_authoritative_record_shared_and_lifecycle_preserved(tmp_path, monkeypat
                                     personal_notes_database_path=tmp_path / "notes.db"),
                          base_url="http://127.0.0.1")
     home = desktop.get("/?relevance=possible")
-    assert home.status_code == 200 and job.title in home.text and "Confirm the employer" in home.text
+    assert home.status_code == 200 and job.title in home.text and reason(job) in home.text
     assert other.title not in home.text
     host, owner = "demo.example.ts.net", "owner@example.test"
     mobile_app = create_mobile_app(MobileJobs(sqlite_path=str(db)), MobileAccess(host, owner),
@@ -70,7 +75,7 @@ def test_authoritative_record_shared_and_lifecycle_preserved(tmp_path, monkeypat
     with TestClient(mobile_app, base_url="https://" + host, client=("127.0.0.1", 51800),
                     headers={"tailscale-user-login": owner, "x-forwarded-proto": "https"}) as phone:
         listing = phone.get("/?view=possible")
-        assert listing.status_code == 200 and job.title in listing.text and "Confirm the employer" in listing.text
+        assert listing.status_code == 200 and job.title in listing.text and reason(job) in listing.text
         assert other.title not in listing.text
     repo.update_status(job.id, "applied")
     assert not scan.save_discovery(job, "2026-12-18T11:17:00+02:00")
