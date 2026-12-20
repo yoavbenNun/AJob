@@ -62,7 +62,7 @@ def test_authoritative_record_shared_and_lifecycle_preserved(tmp_path, monkeypat
                                     personal_notes_database_path=tmp_path / "notes.db"),
                          base_url="http://127.0.0.1")
     home = desktop.get("/?relevance=possible")
-    assert home.status_code == 200 and job.title in home.text and "Confirm the unresolved" in home.text
+    assert home.status_code == 200 and job.title in home.text and "Confirm the employer" in home.text
     assert other.title not in home.text
     host, owner = "demo.example.ts.net", "owner@example.test"
     mobile_app = create_mobile_app(MobileJobs(sqlite_path=str(db)), MobileAccess(host, owner),
@@ -70,7 +70,7 @@ def test_authoritative_record_shared_and_lifecycle_preserved(tmp_path, monkeypat
     with TestClient(mobile_app, base_url="https://" + host, client=("127.0.0.1", 51800),
                     headers={"tailscale-user-login": owner, "x-forwarded-proto": "https"}) as phone:
         listing = phone.get("/?view=possible")
-        assert listing.status_code == 200 and job.title in listing.text and "Confirm the unresolved" in listing.text
+        assert listing.status_code == 200 and job.title in listing.text and "Confirm the employer" in listing.text
         assert other.title not in listing.text
     repo.update_status(job.id, "applied")
     assert not scan.save_discovery(job, "2026-12-18T11:17:00+02:00")

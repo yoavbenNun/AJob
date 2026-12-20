@@ -8,7 +8,7 @@ ALTER TABLE public.job_postings
       CASE
         WHEN stage_a_classification IS NULL THEN stage_a_reason IS NULL
         WHEN stage_a_reason IS NULL THEN false
-        WHEN stage_a_classification = 'possible' THEN stage_a_reason IN ('confirm_student_requirement', 'confirm_study_evidence')
+        WHEN stage_a_classification = 'possible' THEN stage_a_reason IN ('confirm_student_requirement', 'confirm_study_evidence', 'confirm_hours', 'confirm_degree_experience', 'confirm_remaining_studies')
         WHEN stage_a_classification = 'relevant' THEN stage_a_reason = 'verified_student'
         WHEN stage_a_classification = 'excluded' THEN stage_a_reason IN
           ('not_reviewable_student', 'location_not_eligible', 'candidate_ineligible')

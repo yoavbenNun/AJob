@@ -5,11 +5,17 @@ import re
 from src.location.commute import classify_job_location, resolve_job_destination
 from src.matching.eligibility import credible_student_role_without_verified_requirements, reviewable_student_feed_candidate
 from src.matching.resume_matcher import match_resume_to_job
+from src.matching.eligibility import credible_student_listing_only, has_verified_part_time_hours
+from src.matching.eligibility import _FULL_TIME_OR_NO_PART_TIME, requires_prior_work_experience
+from src.job_content import clean_job_text, description_problem
 
 LABELS = {
     ("relevant", "verified_student"): "Student eligibility supported by the posting.",
     ("possible", "confirm_student_requirement"): "Confirm the unresolved eligibility requirement in the employer posting.",
     ("possible", "confirm_study_evidence"): "Student role with computing duties; confirm the employer’s degree or enrollment requirements.",
+    ("possible", "confirm_remaining_studies"): "Confirm the employer’s minimum remaining studies.",
+    ("possible", "confirm_hours"): "Confirm part-time hours with the employer.",
+    ("possible", "confirm_degree_experience"): "Confirm whether your degree is accepted directly or requires relevant experience.",
     ("excluded", "not_reviewable_student"): "Not an evidenced student opportunity for this feed.",
     ("excluded", "location_not_eligible"): "Location is not established as eligible.",
     ("excluded", "candidate_ineligible"): "An eligibility requirement is not met.",
@@ -26,17 +32,61 @@ def decide(job, profile):
         return "excluded", "location_not_eligible"
     if re.search(r"\b(?:senior|staff engineer|principal|manager|team lead(?:er)?|director)\b", job.title, re.I):
         return "excluded", "not_reviewable_student"
-    explicit = reviewable_student_feed_candidate(job)
-    if not explicit and not credible_student_role_without_verified_requirements(job):
+    qualifications = clean_job_text(job.requirements).casefold()
+    if _FULL_TIME_OR_NO_PART_TIME.search("\n".join((
+        job.title.casefold(), clean_job_text(job.description).casefold(), qualifications,
+    ))) or requires_prior_work_experience(job):
+        return "excluded", "not_reviewable_student"
+    # Restrict linked-degree alternatives to real job detail and adjacent applicant
+    # qualifications; a distant department name cannot establish student eligibility.
+    detailed_enrollment = (
+        not description_problem(job.description)
+        and not re.search(r"\b(?:not (?:open|available|suitable) to students|graduates only)\b", qualifications)
+        and (
+            bool(re.search(r"\b(?:currently pursuing|enrolled in|studying towards?)\b[^.;\n]{0,55}"
+                           r"\b(?:related )?computing degree\b", qualifications))
+            or (
+                bool(re.search(r"\b(?:student|intern(?:ship)?)\b", job.title, re.I))
+                and bool(re.search(r"\b(?:computer science|software engineering)\b[^;\n]{0,60}"
+                                  r"(?:[.;]\s*)?must remain enrolled\b", qualifications))
+            )
+        )
+    )
+    explicit = reviewable_student_feed_candidate(job) or detailed_enrollment
+    credible_title_and_duties = credible_student_role_without_verified_requirements(job)
+    listing_only = credible_student_listing_only(job)
+    if not explicit and not credible_title_and_duties and not listing_only:
         return "excluded", "not_reviewable_student"
     match = match_resume_to_job(profile, job)
     if not match.eligible or match.eligibility_status == "ineligible":
         return "excluded", "candidate_ineligible"
+    # An employer can accept another degree only with extra experience.
+    # That is neither universal past-work exclusion nor verified eligibility.
+    alternative = re.search(
+        r"\b(?:alternative|other|different) degrees?\b[^.;\n]{0,90}\b(?:with|if)\b[^.;\n]{0,70}\bexperience\b",
+        qualifications,
+    )
+    if alternative:
+        direct_fields = ("computer science", "software engineering", "electrical engineering",
+                         "computer engineering", "information systems", "data science")
+        direct_clause = qualifications[:alternative.start()]
+        curriculum = profile.education.casefold()
+        if not any(field in direct_clause and field in curriculum for field in direct_fields):
+            return "possible", "confirm_degree_experience"
     if not explicit:
         return "possible", "confirm_study_evidence"
     if match.eligibility_status == "student_eligible":
+        hours_condition = re.search(
+            r"\b(?:minimum|required|mandatory) (?:weekly )?(?:availability|working hours|hours)\b"
+            r"|\b(?:schedule|hours|availability)\s+(?:will be|to be)\s+(?:confirmed|agreed|determined)\b",
+            qualifications,
+        )
+        if hours_condition and not has_verified_part_time_hours(job):
+            return "possible", "confirm_hours"
         return "relevant", "verified_student"
     if match.eligibility_status == "potentially_eligible":
+        if any(re.search(r"until graduation required|academic terms are not documented", explanation) for explanation in match.eligibility_reasons):
+            return "possible", "confirm_remaining_studies"
         return "possible", "confirm_student_requirement"
     return None, None
 
