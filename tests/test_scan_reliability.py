@@ -434,3 +434,43 @@ def test_preparation_freezes_membership_even_before_message(store, empty):
     store.save_discovery(later, 'origin')
     assert [j.id for j in store.prepare_batch('slot')] == [j.id for j in original]
     assert [j.job_url for j in store.prepare_batch('next')] == [later.job_url]
+
+
+def earnix_duplicate_worker(company, timeout, pages, headed, pipe):
+    import os
+    if os.name != "nt":
+        os.setsid()
+    urls = [url for uid in ("36.57c", "fd.573") for url in (
+        f"https://earnix.com/career/{uid}/automation-engineer-student-position",
+        f"https://www.comeet.com/jobs/earnix/93.00B/automation-engineer---student-position/{uid.upper()}",
+    )]
+    pipe.send(("found", len(urls)))
+    for url in urls:
+        pipe.send(("job", True, JobPosting("Automation Engineer - Student Position",
+                                          company.name, "Ramat Gan, Israel", url)))
+    pipe.send(("done",))
+    pipe.close()
+
+
+def test_repeated_source_observations_distinguish_new_exact_and_alias_counts(store):
+    company = Company("Earnix", "https://earnix.com/our-story/careers/")
+    slot = "synthetic-earnix-requisition"
+    run = store.start_run(slot)
+    first = scan_with_budgets([company], store, run, slot, source_seconds=10,
+                              scan_seconds=20, worker=earnix_duplicate_worker)
+    assert first.status == "full" and len(first.new_jobs) == 2
+    assert first.jobs_saved == 4  # Existing report semantics: accepted observations.
+    assert first.metrics[0]["new_jobs_saved"] == 2
+    assert first.metrics[0]["existing_jobs_seen"] == 0
+    assert first.metrics[0]["requisition_aliases_avoided"] == 2
+    later_slot = "synthetic-earnix-requisition-retry"
+    later_run = store.start_run(later_slot)
+    later = scan_with_budgets([company], store, later_run, later_slot, source_seconds=10,
+                              scan_seconds=20, worker=earnix_duplicate_worker)
+    assert later.status == "full" and len(later.new_jobs) == 0
+    assert later.jobs_saved == 4
+    assert later.metrics[0]["new_jobs_saved"] == 0
+    assert later.metrics[0]["existing_jobs_seen"] == 2
+    assert later.metrics[0]["requisition_aliases_avoided"] == 2
+    assert len(store.prepare_batch(slot)) == 2
+    assert store.prepare_batch(later_slot) == []
