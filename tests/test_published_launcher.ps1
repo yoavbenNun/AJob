@@ -172,6 +172,39 @@ Assert (-not (Test-DashboardReady -Launch $launch)) 'Changing owner during HTTP 
 Assert ($readinessSeen.ContainsKey('verify-selected listener-changed owners=789')) 'The changed listener PID must be diagnostic'
 $script:swapDuringHealth = $false
 
+# Sequence only the final socket observation; no real processes or sockets.
+$script:ownerSamples = @()
+$script:ownerSampleCount = 0
+function Get-NetTCPConnection {
+    param($LocalPort,$State,$ErrorAction)
+    $script:ownerSampleCount++
+    if ($script:ownerSamples.Count -gt 0) {
+        $next = $script:ownerSamples[0]
+        $script:ownerSamples = @($script:ownerSamples | Select-Object -Skip 1)
+        if ($next) { New-Connection $next 2 }
+        return
+    }
+    $script:connections
+}
+$previous = New-Connection 123 2
+$script:processes[123] = New-Server $otherPython $otherApp
+$script:connections = @($previous)
+$script:ownerSamples = @(0, 123)
+$before = $script:stopped.Count
+Stop-OwnedDashboard $previous -PublishedOnly
+Assert ($script:stopped.Count -eq $before + 1 -and $script:stopped[-1] -eq 123) 'An empty observation followed by the same published owner may stop only that PID'
+
+$before = $script:stopped.Count
+foreach ($samples in @(@{owners=@(789,123); expected=1}, @{owners=@(0,0,0,0,0,0,0); expected=7})) {
+    $script:connections = @()
+    $script:ownerSamples = $samples.owners
+    $script:ownerSampleCount = 0
+    $refused = $false
+    try { Stop-OwnedDashboard $previous -PublishedOnly } catch { $refused = $true }
+    Assert ($refused -and $script:stopped.Count -eq $before) 'Changed or persistently missing ownership must never stop a process'
+    Assert ($script:ownerSampleCount -eq $samples.expected) 'Only empty observations may be retried, up to the existing bounded limit'
+}
+
 # Execute the complete startup path in a child shell with synthetic filesystem
 # and process fixtures. Every network/process operation is replaced; no server,
 # credentials or production port is used. A dead child must fail before sleeping.
