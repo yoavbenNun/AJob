@@ -1,0 +1,73 @@
+.add-job-trigger,.add-job-actions button {
+  border:1px solid #528b903f; border-radius:12px; color:var(--strong,#175b63);
+  padding:.52em .82em; min-height:38px; font:inherit; font-size:.83rem; font-weight:750;
+  background:color-mix(in srgb,var(--surface,#fff) 68%,transparent); white-space:nowrap; cursor:pointer;
+}
+.add-job-trigger span { font-size:1.05rem; margin-inline-end:.2rem; }
+.add-job-dialog {
+  width:min(410px,calc(100% - 32px)); max-height:85dvh; box-sizing:border-box;
+  border:1px solid #73969a47; border-radius:20px; padding:1.1rem;
+  color:var(--ink,#152c35); background:var(--surface,#f9fcfd); box-shadow:0 18px 56px #0c233747;
+}
+.add-job-dialog::backdrop { background:#142d4542; backdrop-filter:blur(4px); }
+.add-job-dialog form,.add-job-manual fieldset { display:grid; gap:.7rem; margin:0; }
+.add-job-dialog h2 { font-size:1.1rem; margin:0; }
+.add-job-dialog label { display:grid; gap:.3rem; font-size:.84rem; font-weight:650; }
+.add-job-dialog :is(input:not([type=hidden]),textarea) {
+  width:100%; box-sizing:border-box; padding:.55rem .62rem; border:1px solid #66858d60;
+  border-radius:10px; color:inherit; background:transparent; font:inherit; font-size:16px;
+}
+.add-job-dialog textarea { resize:vertical; }
+.add-job-dialog :is(input,textarea)::placeholder { opacity:.66; color:inherit; }
+.add-job-manual summary { width:max-content; color:var(--strong,#175b63); cursor:pointer; font-size:.83rem; }
+.add-job-manual fieldset { border:0; padding:.5rem 0 0; min-width:0; }
+.add-job-message { font-size:.86rem; margin:0; }
+.add-job-message:empty { display:none; }
+.add-job-actions { display:flex; justify-content:flex-end; gap:.45rem; }
+.add-job-actions [type=submit] { background:#176a73; color:#fff; }
+.add-job-actions [disabled] { opacity:.65; cursor:wait; }
+.add-job-toast[hidden] { display:none; }
+.add-job-toast {
+  position:fixed; z-index:80; left:50%; bottom:calc(env(safe-area-inset-bottom,0px) + 1.25rem);
+  transform:translateX(-50%); margin:0; width:max-content; max-width:calc(100vw - 32px);
+  color:var(--ink,#142c3b); background:color-mix(in srgb,var(--surface,#fff) 88%,transparent);
+  border:1px solid #e5eeeeb3; backdrop-filter:blur(14px); border-radius:999px;
+  box-shadow:0 8px 28px #0f293825; padding:.7rem 1rem; font-size:.86rem; font-weight:750;
+  animation:add-job-toast 3s both; pointer-events:none;
+}
+.add-job-toast span { color:#1b7653; margin-inline-end:.35rem; }
+@keyframes add-job-toast { 0% {opacity:0} 8%,65% {opacity:1} 100% {opacity:0} }
+@media (prefers-reduced-motion:reduce) { .add-job-toast { animation:none; } }
+.section-actions:has(.add-job-trigger) { flex-wrap:wrap; justify-content:flex-end; }
+
+/* Desktop-only, anchored Add Job bubble. The phone keeps its native dialog. */
+.results-title-actions { display:flex; align-items:center; gap:.72rem; flex-wrap:wrap; }
+.desktop-add-job { position:relative; }
+.desktop-add-job .add-job-trigger {
+  min-height:34px; border-radius:999px; padding:.24rem .72rem;
+  color:#20585d; border:1px solid #fff9;
+  background:linear-gradient(150deg,#fffc,#eef8f54f);
+  -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px);
+  box-shadow:0 3px 11px #1c5a641a,inset 0 1px 0 #fffb;
+}
+.desktop-add-job .add-job-trigger:hover,
+.desktop-add-job .add-job-trigger[aria-expanded=true] { background:#ffffffe0; }
+.desktop-add-job .add-job-dialog {
+  position:absolute; z-index:24; inset:auto; top:calc(100% + .56rem); left:0;
+  margin:0; width:min(19rem,calc(100vw - 2rem)); padding:.55rem;
+  border-radius:16px; border:1px solid #fff9; background:#fafffff2; color:#153237;
+  -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); box-shadow:0 9px 29px #17373c2b;
+}
+.desktop-add-job .add-job-dialog form { gap:.42rem; }
+.add-job-url-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.25rem; }
+.add-job-url-row input[name=url] { border:0; border-radius:10px; padding:.42rem .52rem; }
+.add-job-url-row button {
+  border:0; border-radius:999px; width:34px; height:34px; cursor:pointer;
+  background:#dbeeea; color:#20585d; font:inherit; font-weight:750;
+}
+.add-job-url-row button:disabled { opacity:.6; cursor:wait; }
+@media (max-width:650px) {
+  .results-heading:has(.desktop-add-job) { position:relative; flex-wrap:wrap; align-items:center; }
+  .desktop-add-job { position:static; }
+  .desktop-add-job .add-job-dialog { left:0; top:calc(100% + .2rem); }
+}

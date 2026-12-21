@@ -63,6 +63,8 @@ def main() -> int:
                                  manual_views_path=views if views and views.is_file() else None,
                                  shared_triage_path=shared,
                                  notes_path=notes if notes and notes.is_file() else None,
+                                 manual_import_path=shared.with_name("manual_jobs.db") if shared else None,
+
                                  source_health_path=os.environ.get("AJOB_SOURCE_HEALTH_PATH"),
                                  source_health_postgres=(jobs.postgres_coverage_reader()
                                                          if os.environ.get(POSTGRES_OPT_IN) == "1" else None)),

@@ -47,6 +47,8 @@ from src.matching.eligibility import (
 )
 from src.location.commute import classify_job_location, resolve_job_destination
 from src.models import JOB_STATUSES, JobPosting
+from src.web.local_job_import import LocalJobs, SOURCE as MANUAL_JOB_SOURCE
+from src.web.local_job_import_routes import import_job
 from src.models import OutreachContact
 from src.notifications.recipient_settings import (
     update_cloud_email_recipient,
@@ -190,7 +192,7 @@ def create_app(
     def health():
         jobs = repository.list_all()
         job_id = next((job.id for job in jobs if job.id is not None), None)
-        storage = "postgres" if isinstance(repository, PostgresJobRepository) else "sqlite"
+        storage = "postgres" if isinstance(getattr(repository, "upstream", repository), PostgresJobRepository) else "sqlite"
         return {
             "name": "AJob",
             "status": "ok",
@@ -224,6 +226,15 @@ def create_app(
     triage_labels = {"relevant": "Relevant roles", "possible": "Needs review",
                      "reviewed": "Reviewed", "applied": "Applied"}
     triage_db = notes_path.parent / "desktop_job_triage.db" if triage_enabled else None
+    manual_jobs = LocalJobs(repository, notes_path.with_name("manual_jobs.db")) if triage_enabled else None
+    if manual_jobs:
+        repository = manual_jobs
+
+        @app.post("/jobs/import", include_in_schema=False)
+        async def add_job_post(request: Request):
+            origin = f"{request.url.scheme}://{request.url.netloc}"
+            return await import_job(request, manual_jobs, request_csrf(request), origin)
+
 
     def triage_connect():
         connection = sqlite3.connect(triage_db, timeout=5)
@@ -253,6 +264,8 @@ def create_app(
             return choice
         if manual is not None:
             return {"matches": "relevant", "possible": "possible"}.get(manual)
+        if manual_jobs and job.source == MANUAL_JOB_SOURCE:
+            return "possible"
         if stage_a_enabled():
             classification, _ = stage_a_stored(job)
             return classification if classification in ("relevant", "possible") else None
@@ -264,7 +277,7 @@ def create_app(
         phone = private_dashboard_views()
         choice = triage_choices(phone).get(job.id)
         manual = phone.get(job.id)
-        if job.status != "new" or choice or manual is not None:
+        if job.status != "new" or choice or manual is not None or (manual_jobs and job.source == MANUAL_JOB_SOURCE):
             return triage_stage(job, manual, choice, None, False)
         if stage_a_enabled():
             return triage_stage(job, None, None, None, False)
@@ -340,7 +353,7 @@ def create_app(
         for job in all_jobs:
             destination = resolve_job_destination(job.location, job.description)
             location = classify_job_location(destination)
-            if location.eligible:
+            if location.eligible or (manual_jobs and job.source == MANUAL_JOB_SOURCE):
                 domestic_jobs.append(job)
             elif location.status == "unknown":
                 location_review_jobs.append(job)
@@ -497,6 +510,8 @@ def create_app(
                 "dashboard_stats": dashboard_stats,
                 "desktop_triage": triage_enabled,
                 "dismissal_reasons": REASONS if triage_enabled and not cloud_services else {},
+                "add_job_token": request_csrf(request) if manual_jobs else None,
+                "add_job_destination": "/?relevance=possible#opportunities",
                 "triage_labels": triage_labels,
                 "triage_buckets": buckets,
                 "desktop_card_links": {

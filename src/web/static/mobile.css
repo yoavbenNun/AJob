@@ -671,3 +671,5 @@ textarea.card-note-input:focus-visible { outline:1px solid var(--strong); outlin
 }
 .mobile-reason-options button { min-height:44px; font:inherit; text-align:start; }
 .mobile-reason-options button:focus-visible { outline:2px solid var(--accent); }
+/* Keep Add Job above the mobile heading, not beside its copy. */
+.mobile-add-job-row { display:flex; justify-content:flex-end; margin:0 0 .55rem; }

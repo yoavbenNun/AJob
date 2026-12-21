@@ -51,6 +51,7 @@
   </details>
 </form>
 <section class="list-section" aria-labelledby="results-heading">
+  {% if add_job_token %}<div class="mobile-add-job-row">{% include "add_job.html" %}</div>{% endif %}
   <header class="section-heading">
     <div><h2 id="results-heading">{{ titles[view] }}</h2><p>{{ explanations[view] }}</p></div>
     <div class="section-actions">

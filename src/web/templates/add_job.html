@@ -1,0 +1,31 @@
+<button class="add-job-trigger" type="button" data-add-job-open{% if desktop_triage %} aria-expanded="false" aria-controls="add-job-popover"{% endif %}><span aria-hidden="true">+</span> Add Job</button>
+<dialog class="add-job-dialog"{% if desktop_triage %} id="add-job-popover" data-inline-job-bubble{% endif %} aria-labelledby="add-job-title">
+  <form data-add-url="/jobs/import" data-success-url="{{ add_job_destination }}">
+    <h2 id="add-job-title"{% if desktop_triage %} class="sr-only"{% endif %}>Add Job</h2>
+    {% if desktop_triage %}
+    <div class="add-job-url-row">
+      <label><span class="sr-only">Job posting URL</span><input type="url" name="url" inputmode="url" placeholder="Paste job URL" required maxlength="1800" autocomplete="off"></label>
+      <button type="submit" aria-label="Add Job" title="Add Job">↵</button>
+    </div>
+    {% else %}
+    <label><span>Job posting URL</span><input type="url" name="url" inputmode="url" placeholder="Paste the job posting URL" required maxlength="1800" autocomplete="off"></label>
+    {% endif %}
+    <input type="hidden" name="token" value="{{ add_job_token }}">
+    <details class="add-job-manual"{% if desktop_triage %} hidden{% endif %}>
+      <summary>Enter details manually</summary>
+      <fieldset disabled>
+        <label>Job title<input name="title" maxlength="180" required></label>
+        <label>Company<input name="company" maxlength="140" required></label>
+        <label>Location<input name="location" maxlength="240"></label>
+        <label>Description<textarea name="description" rows="3" required maxlength="18000"></textarea></label>
+        <label>Requirements<textarea name="requirements" rows="2" maxlength="14000"></textarea></label>
+      </fieldset>
+    </details>
+    <p class="add-job-message" role="status" aria-live="polite"></p>
+    {% if not desktop_triage %}<div class="add-job-actions">
+      <button type="button" data-add-job-close>Cancel</button>
+      <button type="submit">Add Job</button>
+    </div>{% endif %}
+  </form>
+</dialog>
+<p class="add-job-toast" role="status" hidden><span aria-hidden="true">✓</span> Job added to Needs Review</p>
