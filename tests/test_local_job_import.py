@@ -58,6 +58,9 @@ def test_desktop_and_phone_share_imports_without_cloud_writes(tmp_path, monkeypa
         desktop_home, phone_home = desk.get("/"), phone.get("/")
         assert 'class="desktop-add-job"' in desktop_home.text and "data-inline-job-bubble" in desktop_home.text
         assert 'class="mobile-add-job-row"' in phone_home.text and "data-inline-job-bubble" not in phone_home.text
+        assert phone_home.text.count('href="/app.css?v=') == 1
+        assert phone_home.text.count('href="/add-job.css?v=1"') == 1
+        assert phone_home.text.count('src="/add-job.js?v=1"') == 1
         d = {"url": URL, "token": token(desktop_home)}
         assert desk.post("/jobs/import", json={**d, "token": "invalid"},
                          headers={"Origin": DESKTOP}).status_code == 403
@@ -104,3 +107,50 @@ def test_import_only_interprets_job_metadata_and_rejects_non_https():
         local_job_import.parse_posting(URL, "<title>Company homepage</title>")
     with pytest.raises(local_job_import.ImportError):
         local_job_import.public_https("http://employer.example/jobs/abc")
+
+@pytest.mark.parametrize("url", [
+    "https://fixture@employer.example/jobs/test",
+    "https://employer.example:8443/jobs/test",
+    "https://192.0.2.1/jobs/test",
+])
+def test_import_url_rejects_unsupported_authority(url):
+    with pytest.raises(local_job_import.ImportError, match="public HTTPS link"):
+        local_job_import.public_https(url)
+
+
+def test_import_rechecks_redirect_dns_before_opening_socket(monkeypatch):
+    from types import SimpleNamespace
+
+    opened = []
+    resolved = []
+
+    def lookup(host, port, **kwargs):
+        resolved.append(host)
+        addresses = {"employer.example": "93.184.216.34", "redirect.example": "10.0.0.1"}
+        return [(None, None, None, None, (addresses[host], port))]
+
+    def open_socket(endpoint, **kwargs):
+        opened.append(endpoint)
+        return object()
+
+    class Connection:
+        def __init__(self, host, **kwargs):
+            self.host = host
+
+        def request(self, *args, **kwargs):
+            self._create_connection((self.host, 443), None, None)
+
+        def getresponse(self):
+            assert self.host == "employer.example"
+            return SimpleNamespace(status=302, getheader=lambda _: "https://redirect.example/jobs/test")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(local_job_import.socket, "getaddrinfo", lookup)
+    monkeypatch.setattr(local_job_import.socket, "create_connection", open_socket)
+    monkeypatch.setattr(local_job_import, "HTTPSConnection", Connection)
+    with pytest.raises(local_job_import.ImportError, match="not a public employer page"):
+        local_job_import._fetch_page(URL)
+    assert resolved == ["employer.example", "redirect.example"]
+    assert opened == [("93.184.216.34", 443)]
