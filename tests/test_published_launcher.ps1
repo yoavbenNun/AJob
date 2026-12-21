@@ -37,7 +37,25 @@ $script:stopped = @()
 $script:retainListener = $false
 $script:swapDuringHealth = $false
 $script:failedHttp = ""
-function Get-NetTCPConnection { param($LocalPort,$State,$ErrorAction) $script:connections }
+$script:listenerError = $null
+function Get-NetTCPConnection {
+    param($LocalPort,$State,$ErrorAction)
+    if ($script:listenerError) { throw $script:listenerError }
+    $script:connections
+}
+$script:listenerError = [System.Management.Automation.ErrorRecord]::new(
+    [System.Exception]::new('synthetic absent port'),
+    'CmdletizationQuery_NotFound_LocalPort,Get-NetTCPConnection',
+    [System.Management.Automation.ErrorCategory]::ObjectNotFound, $null)
+Assert (@(Get-DashboardListeners).Count -eq 0) 'Native no-listener error must prove an empty listener set'
+$script:listenerError = [System.Management.Automation.ErrorRecord]::new(
+    [System.Exception]::new('synthetic enumerator denied'),
+    'SyntheticEnumerationDenied,Get-NetTCPConnection',
+    [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)
+$failedClosed = $false
+try { $null = Get-DashboardListeners } catch { $failedClosed = $_.Exception.Message -eq 'Dashboard listener enumeration failed.' }
+Assert $failedClosed 'Any other enumeration failure must throw, never signal a free port'
+$script:listenerError = $null
 function Get-CimInstance { param($ClassName,$Filter,$ErrorAction)
     $script:processes[[int]($Filter -replace '^ProcessId=', '')]
 }
