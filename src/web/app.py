@@ -446,7 +446,7 @@ def create_app(
             active = [job for job in visible_pool if job.status not in {"ignored", "rejected"}]
             jobs = [job for job in _filter_jobs(
                 active, status_filter=selected_statuses, company=company, query=query, relevance="all",
-            ) if relevance == "all" or buckets[job.id] == relevance]
+            ) if buckets[job.id] == (None if relevance == "all" else relevance)]
         elif relevance == 'possible':
             jobs = [job for job in visible_candidates if job.id in job_matches
                     and job_matches[job.id].eligibility_status == 'potentially_eligible'
@@ -457,7 +457,10 @@ def create_app(
             jobs = visible_candidates
         # IDs are allocated on insertion; discovered_at is refreshed by scans.
         status_priority = {"applied": 0, "new": 1, "reviewed": 2}
-        jobs.sort(key=lambda job: (status_priority.get(job.status, 3), -(job.id or 0)))
+        if local_parity and relevance == "all":
+            jobs.sort(key=lambda job: job.id or 0, reverse=True)
+        else:
+            jobs.sort(key=lambda job: (status_priority.get(job.status, 3), -(job.id or 0)))
         companies = sorted({job.company for job in visible_pool}, key=str.casefold)
 
         def is_candidate_relevant(job: JobPosting) -> bool:

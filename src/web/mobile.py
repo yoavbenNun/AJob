@@ -251,7 +251,7 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
                     stage, score = pick_stage(job, place, overrides, choices)
                 except Exception:
                     stage, score = None, None
-                if view != "all" and stage != view:
+                if stage != (None if view == "all" else view):
                     continue
                 job_stages[job.id] = stage
                 matching.append((job, destination, score))
@@ -272,7 +272,10 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
                 except Exception:
                     continue  # A malformed job cannot become a verified match.
             matching.append((job, destination, score))
-        matching.sort(key=lambda r: (_STATUS_ORDER.get(r[0].status, 3), -(r[0].id or 0)))
+        if shared and view == "all":
+            matching.sort(key=lambda r: r[0].id or 0, reverse=True)
+        else:
+            matching.sort(key=lambda r: (_STATUS_ORDER.get(r[0].status, 3), -(r[0].id or 0)))
 
         selected_page = int(page_number)
         start = (selected_page - 1) * _PAGE_SIZE
