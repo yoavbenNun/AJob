@@ -11,6 +11,7 @@ foreach ($definition in $ast.FindAll({ param($node) $node -is [Management.Automa
     . ([scriptblock]::Create($definition.Extent.Text))
 }
 $script:assertions = 0
+$readinessSeen = @{}
 function Assert($Condition, $Message) {
     if (-not $Condition) { throw $Message }
     $script:assertions += 1
@@ -33,6 +34,9 @@ $script:processes = @{}
 $script:requests = @()
 $script:healthName = 'AJob'
 $script:stopped = @()
+$script:retainListener = $false
+$script:swapDuringHealth = $false
+$script:failedHttp = ""
 function Get-NetTCPConnection { param($LocalPort,$State,$ErrorAction) $script:connections }
 function Get-CimInstance { param($ClassName,$Filter,$ErrorAction)
     $script:processes[[int]($Filter -replace '^ProcessId=', '')]
@@ -41,11 +45,13 @@ function Test-Path { param($LiteralPath) return $false }
 function Invoke-WebRequest { param($Uri,[switch]$UseBasicParsing,$TimeoutSec)
     $script:requests += $Uri
     if ($Uri -eq $healthUrl) {
+        if ($script:swapDuringHealth) { $script:connections = @(New-Connection 789 2) }
         return [pscustomobject]@{StatusCode=200;Content=(@{name=$script:healthName;started_at='2026-01-01T00:00:00Z';job_id=7;storage='sqlite'} | ConvertTo-Json)}
     }
+    if ($Uri -eq $script:failedHttp) { throw "synthetic failed HTTP" }
     return [pscustomobject]@{StatusCode=200;Content='synthetic page'}
 }
-function Stop-Process { param($Id,[switch]$Force,$ErrorAction) $script:stopped += $Id; $script:connections=@() }
+function Stop-Process { param($Id,[switch]$Force,$ErrorAction) $script:stopped += $Id; if (-not $script:retainListener) { $script:connections=@() } }
 function Start-Sleep { param($Milliseconds) }
 function New-Server([string]$Executable=$pythonPath, [string]$Code=$appRoot, [int]$ProcessId=123) {
     [pscustomobject]@{ProcessId=$ProcessId;ParentProcessId=456;ExecutablePath=$Executable;CreationDate=[datetime]'2026-01-01';CommandLine=('"' + $Executable + '" -m uvicorn src.web.app:app --app-dir "' + $Code + '" --host 127.0.0.1 --port 8001')}
@@ -113,6 +119,40 @@ $script:processes[123] = New-Server $otherPython $otherApp
 Assert (-not (Test-DashboardReady)) 'Different coherent pair is not the requested ready release'
 Stop-OwnedDashboard $script:connections[0] -PublishedOnly
 Assert ($script:stopped[-1] -eq 123) 'A previous coherent published pair is eligible for verified replacement'
+
+# Simulate an incumbent that keeps accepting HTTP after Stop-Process returns.
+$script:retainListener = $true
+$script:connections = @(New-Connection 123 2)
+$script:processes[123] = New-Server $otherPython $otherApp
+$script:requests = @()
+$replacementAdmitted = $false
+try { Stop-OwnedDashboard $script:connections[0] -PublishedOnly -ReleaseTimeoutMs 0; $replacementAdmitted = $true } catch { }
+Assert (-not $replacementAdmitted) 'Incumbent retained on port must block any replacement startup'
+Assert ($readinessSeen.ContainsKey('after-stop port-release-timeout owners=123')) 'Retained incumbent PID must be diagnostic'
+$launch = [pscustomobject]@{Id=456;StartTime=[datetime]'2026-01-01';HasExited=$false}
+Assert (-not (Test-DashboardReady -Launch $launch)) 'Healthy incumbent of another release fails before HTTP'
+Assert ($script:requests.Count -eq 0) 'Do not probe a different release'
+$script:retainListener = $false
+Stop-OwnedDashboard $script:connections[0] -PublishedOnly -ReleaseTimeoutMs 0
+Assert ($readinessSeen.ContainsKey('after-stop port-free owners=')) 'Vacated port produces explicit proof'
+$script:connections = @(New-Connection 123 2)
+$script:processes[123] = New-Server 'C:\base-python\python.exe'
+$script:processes[456] = New-Server $pythonPath $appRoot 456
+Assert (Test-DashboardReady -Launch $launch) 'Selected release child and same owner through all HTTP checks must pass'
+$script:failedHttp = $dashboardUrl
+Assert (-not (Test-DashboardReady -Launch $launch)) 'Home HTTP failure must reject a healthy selected release'
+Assert ($readinessSeen.ContainsKey('verify-selected home-http owners=123')) 'Home HTTP failure has a fixed category'
+$script:failedHttp = 'http://127.0.0.1:8001/jobs/7'
+Assert (-not (Test-DashboardReady -Launch $launch)) 'Detail HTTP failure must reject a healthy selected release'
+Assert ($readinessSeen.ContainsKey('verify-selected detail-http owners=123')) 'Detail HTTP failure has a fixed category'
+$script:failedHttp = ""
+$otherLaunch = [pscustomobject]@{Id=777;StartTime=[datetime]'2026-01-01';HasExited=$false}
+Assert (-not (Test-DashboardReady -Launch $otherLaunch)) 'A healthy selected release that belongs to another launch must fail'
+$script:swapDuringHealth = $true
+$script:processes[789] = New-Server $pythonPath $appRoot 789
+Assert (-not (Test-DashboardReady -Launch $launch)) 'Changing owner during HTTP requests must fail the final ownership proof'
+Assert ($readinessSeen.ContainsKey('verify-selected listener-changed owners=789')) 'The changed listener PID must be diagnostic'
+$script:swapDuringHealth = $false
 
 # Execute the complete startup path in a child shell with synthetic filesystem
 # and process fixtures. Every network/process operation is replaced; no server,

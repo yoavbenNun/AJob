@@ -40,14 +40,38 @@ function Show-LauncherError([string]$Message) {
     }
 }
 
+$readinessSeen = @{}
+# Fixed categories and numeric owner IDs only. Never log exceptions, request
+# contents, paths, environment variables, or process arguments.
+function Write-DashboardDiagnostic([string]$Phase, [string]$Result, $Listeners = @()) {
+    $ids = @($Listeners | ForEach-Object { [int]$_.OwningProcess } | Sort-Object -Unique)
+    $line = "$Phase $Result owners=$($ids -join ',')"
+    if ($readinessSeen.Count -ge 80 -or $readinessSeen.ContainsKey($line)) { return }
+    $readinessSeen[$line] = $true
+    try {
+        $folder = Join-Path $projectRoot 'data'
+        if (Test-Path -LiteralPath $folder -PathType Container) {
+            Add-Content -LiteralPath (Join-Path $folder 'dashboard-readiness.log') -Encoding ASCII -Value ("{0:o} {1}" -f [DateTime]::UtcNow, $line) -ErrorAction Stop
+        }
+    } catch { }
+}
+
 function Get-DashboardListeners([switch]$WaitForFirst) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     for ($attempt = 0; $attempt -lt 7; $attempt++) {
         # Raw state 0 can identify a candidate on Windows. The caller still
         # verifies the actual process and HTTP readiness before using it.
-        $listeners = @(Get-NetTCPConnection -LocalPort 8001 -ErrorAction SilentlyContinue |
+        try {
+            $listeners = @(Get-NetTCPConnection -LocalPort 8001 -ErrorAction Stop |
             Where-Object { $_.OwningProcess -gt 0 -and $_.CimInstanceProperties['State'].Value -in @(0, 2) } |
             Group-Object OwningProcess | ForEach-Object { $_.Group[0] })
+        } catch {
+            if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound_LocalPort,*') {
+                Write-DashboardDiagnostic 'listener' 'enumeration-failed'
+                throw 'Dashboard listener enumeration failed.'
+            }
+            $listeners = @()
+        }
         # Retry only an empty observation. Multiple or foreign candidates must
         # reach ownership checks immediately, not be retried away.
         if ($listeners.Count -or -not $WaitForFirst -or $attempt -eq 6 -or $clock.ElapsedMilliseconds -ge 4500) {
@@ -129,7 +153,7 @@ function Test-PublishedProcess($Process) {
     return (Get-PublishedCode ([IO.Path]::GetFullPath($path).TrimEnd('\')))
 }
 
-function Stop-OwnedDashboard($Listener, [switch]$PublishedOnly) {
+function Stop-OwnedDashboard($Listener, [switch]$PublishedOnly, [int]$ReleaseTimeoutMs = 5000) {
     $owned = Get-AJobProcess ([int]$Listener.OwningProcess)
     if (-not $owned) { throw 'The port owner could not be verified as this AJob installation.' }
     # Recheck creation time and port ownership immediately before termination;
@@ -140,11 +164,21 @@ function Stop-OwnedDashboard($Listener, [switch]$PublishedOnly) {
         ($PublishedOnly -and -not (Test-PublishedProcess $current))) {
         throw 'The port owner changed during launch; no process was stopped.'
     }
+    Write-DashboardDiagnostic 'before-stop' 'verified-owner' $stillListening
     Stop-Process -Id $owned.ProcessId -Force -ErrorAction Stop
-    $deadline = [DateTime]::UtcNow.AddSeconds(5)
-    while ((Get-DashboardListeners).Count -gt 0 -and [DateTime]::UtcNow -lt $deadline) {
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $remaining = @(Get-DashboardListeners)
+        if ($remaining.Count -eq 0) {
+            Write-DashboardDiagnostic 'after-stop' 'port-free'
+            return
+        }
+        Write-DashboardDiagnostic 'after-stop' 'port-occupied' $remaining
+        if ($deadline.ElapsedMilliseconds -ge $ReleaseTimeoutMs) { break }
         Start-Sleep -Milliseconds 200
-    }
+    } while ($true)
+    Write-DashboardDiagnostic 'after-stop' 'port-release-timeout' $remaining
+    throw 'Dashboard port did not become free; no replacement was started.'
 }
 
 if ($RuntimePython) {
@@ -170,26 +204,40 @@ try {
         exit 1
     }
 
-function Test-DashboardReady {
+function Test-DashboardReady($Launch = $null) {
+    $phase = if ($Launch) { 'verify-selected' } else { 'verify-existing' }
+    $step = 'listener-count'
+    $listeners = @()
     try {
         $listeners = @(Get-DashboardListeners)
         if ($listeners.Count -ne 1 -or -not (Get-AJobProcess ([int]$listeners[0].OwningProcess))) {
-            return $false
+            Write-DashboardDiagnostic $phase $step $listeners; return $false
         }
+        if ($Launch) { Write-DashboardDiagnostic 'after-start' 'observed-owner' $listeners }
+        $step = 'selected-owner'
         # A healthy development server is still the wrong published runtime.
-        $owner = Get-AJobProcess ([int]$listeners[0].OwningProcess) -SelectedOnly:(-not $ReuseRunning)
-        if (-not $owner) { return $false }
-        if ($owner.CommandLine -notmatch '(?:^|\s)--app-dir\s+(?:"([^"]+)"|(\S+))') { return $false }
+        $owner = Get-AJobProcess ([int]$listeners[0].OwningProcess) -SelectedOnly:(-not $ReuseRunning -or $null -ne $Launch)
+        if (-not $owner) { Write-DashboardDiagnostic $phase $step $listeners; return $false }
+        $step = 'selected-launch-pid'
+        if ($Launch -and (($owner.ProcessId -ne $Launch.Id -and $owner.ParentProcessId -ne $Launch.Id) -or
+            $owner.CreationDate -lt $Launch.StartTime.AddSeconds(-1) -or $Launch.HasExited)) {
+            Write-DashboardDiagnostic $phase $step $listeners; return $false
+        }
+        $step = 'app-directory'
+        if ($owner.CommandLine -notmatch '(?:^|\s)--app-dir\s+(?:"([^"]+)"|(\S+))') { Write-DashboardDiagnostic $phase $step $listeners; return $false }
         $runningRoot = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
-        if (-not $ReuseRunning -and [IO.Path]::GetFullPath($runningRoot).TrimEnd('\') -ine $appRoot.TrimEnd('\')) { return $false }
+        if (-not $ReuseRunning -and [IO.Path]::GetFullPath($runningRoot).TrimEnd('\') -ine $appRoot.TrimEnd('\')) { Write-DashboardDiagnostic $phase $step $listeners; return $false }
+        $step = "health-http"
         $healthResponse = Invoke-WebRequest -Uri $healthUrl -UseBasicParsing -TimeoutSec 6
+        $step = "health-identity"
         $health = $healthResponse.Content | ConvertFrom-Json
         if ($healthResponse.StatusCode -ne 200 -or $health.name -ne "AJob") {
-            return $false
+            Write-DashboardDiagnostic $phase $step $listeners; return $false
         }
         if ([string]::IsNullOrWhiteSpace([string]$health.started_at)) {
-            return $false
+            Write-DashboardDiagnostic $phase $step $listeners; return $false
         }
+        $step = "source-freshness"
         $serverStartedAt = [DateTimeOffset]::Parse([string]$health.started_at).UtcDateTime
         $dashboardSources = @(
             (Join-Path $appRoot "src\web\app.py"),
@@ -204,32 +252,47 @@ function Test-DashboardReady {
         }
         foreach ($sourcePath in $dashboardSources) {
             if (-not $ReuseRunning -and (Test-Path -LiteralPath $sourcePath) -and (Get-Item -LiteralPath $sourcePath).LastWriteTimeUtc -gt $serverStartedAt) {
-                return $false
+                Write-DashboardDiagnostic $phase $step $listeners; return $false
             }
         }
+        $step = "storage-backend"
         if (($env:DATABASE_URL -or (Test-Path -LiteralPath $databaseCredentialPath)) -and $health.storage -ne "postgres") {
-            return $false
+            Write-DashboardDiagnostic $phase $step $listeners; return $false
         }
+        $step = "home-http"
         $response = Invoke-WebRequest -Uri $dashboardUrl -UseBasicParsing -TimeoutSec 15
         if ($response.StatusCode -ne 200) {
-            return $false
+            Write-DashboardDiagnostic $phase $step $listeners; return $false
         }
         if ($null -ne $health.job_id) {
+            $step = "detail-http"
             $detailUrl = "http://127.0.0.1:8001/jobs/$($health.job_id)"
             $detailResponse = Invoke-WebRequest -Uri $detailUrl -UseBasicParsing -TimeoutSec 10
             if ($detailResponse.StatusCode -ne 200) {
-                return $false
+                Write-DashboardDiagnostic $phase $step $listeners; return $false
             }
         }
+        $step = 'listener-changed'
+        $listeners = @(Get-DashboardListeners)
+        $actual = if ($listeners.Count -eq 1) {
+            Get-AJobProcess ([int]$listeners[0].OwningProcess) -SelectedOnly:(-not $ReuseRunning -or $null -ne $Launch)
+        }
+        if (-not $actual -or $actual.ProcessId -ne $owner.ProcessId -or
+            $actual.CreationDate -ne $owner.CreationDate -or ($Launch -and $Launch.HasExited)) {
+            Write-DashboardDiagnostic $phase $step $listeners; return $false
+        }
+        Write-DashboardDiagnostic $phase 'ready' $listeners
         return $true
     }
     catch {
+        Write-DashboardDiagnostic $phase $step $listeners
         return $false
     }
 }
 
 if (-not (Test-DashboardReady)) {
     $existingListeners = @(Get-DashboardListeners -WaitForFirst:($ReplacePublishedOnly -or $ReuseRunning))
+    Write-DashboardDiagnostic "before-stop" "observed" $existingListeners
     if ($ReuseRunning -and $existingListeners.Count -gt 0) {
         throw 'An existing server is in use or unavailable; no process was stopped.'
     }
@@ -262,6 +325,12 @@ if (-not (Test-DashboardReady)) {
         # Launch Python directly: -NoExit shells from older launches stayed alive
         # even after their server failed. The child inherits credentials in memory.
         $serverArguments = '-m uvicorn src.web.app:app --app-dir "{0}" --host 127.0.0.1 --port 8001' -f $appRoot
+        $beforeStart = @(Get-DashboardListeners)
+        if ($beforeStart.Count -gt 0) {
+            Write-DashboardDiagnostic 'before-start' 'port-occupied' $beforeStart
+            throw 'Dashboard port is occupied; no replacement was started.'
+        }
+        Write-DashboardDiagnostic 'before-start' 'port-free'
         $launchedServer = Start-Process -FilePath $pythonPath -WindowStyle Hidden -ArgumentList $serverArguments -PassThru `
             -WorkingDirectory $projectRoot `
             -RedirectStandardOutput (Join-Path $logRoot "dashboard.stdout.log") `
@@ -279,14 +348,15 @@ if (-not (Test-DashboardReady)) {
     $ready = $false
     $startupDeadline = [DateTime]::UtcNow.AddSeconds(60)
     while ([DateTime]::UtcNow -lt $startupDeadline) {
-        if ($launchedServer.HasExited) { break }
+        if ($launchedServer.HasExited) { Write-DashboardDiagnostic "after-start" "process-exited"; break }
         Start-Sleep -Milliseconds 500
-        if (Test-DashboardReady) {
+        if (Test-DashboardReady -Launch $launchedServer) {
             $ready = $true
             break
         }
     }
     if (-not $ready) {
+        Write-DashboardDiagnostic "verify-selected" "readiness-timeout"
         # Reap only this attempt's verified venv process/child, even if it never
         # bound the port. Failed candidates must not linger beside the rollback.
         $attemptProcesses = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($launchedServer.Id)" -ErrorAction SilentlyContinue)
