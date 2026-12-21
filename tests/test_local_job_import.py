@@ -1,3 +1,5 @@
+import pytest
+
 from fastapi.testclient import TestClient
 
 from src.storage.job_repository import JobRepository
@@ -37,7 +39,10 @@ def token(response):
     return re.search(r'name="token" value="([^"]+)"', response.text).group(1)
 
 
-def test_desktop_and_phone_share_imports_without_cloud_writes(tmp_path, monkeypatch):
+@pytest.mark.parametrize("stage_a", ["0", "1"])
+def test_desktop_and_phone_share_imports_without_cloud_writes(tmp_path, monkeypatch, stage_a):
+    monkeypatch.setenv("AJOB_STAGE_A_DECISIONS", stage_a)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     def fetch(url):
         assert url == URL
         return URL, HTML
@@ -50,7 +55,16 @@ def test_desktop_and_phone_share_imports_without_cloud_writes(tmp_path, monkeypa
                          application_database_path=tmp_path / "applications.db",
                          notification_recipient_updater=None)
     with TestClient(desktop, base_url=DESKTOP) as desk, mobile_client(tmp_path, jobs) as phone:
-        d = {"url": URL, "token": token(desk.get("/"))}
+        desktop_home, phone_home = desk.get("/"), phone.get("/")
+        assert 'class="desktop-add-job"' in desktop_home.text and "data-inline-job-bubble" in desktop_home.text
+        assert 'class="mobile-add-job-row"' in phone_home.text and "data-inline-job-bubble" not in phone_home.text
+        d = {"url": URL, "token": token(desktop_home)}
+        assert desk.post("/jobs/import", json={**d, "token": "invalid"},
+                         headers={"Origin": DESKTOP}).status_code == 403
+        assert desk.post("/jobs/import", json=d, headers={"Origin": PHONE}).status_code == 403
+        assert phone.post("/jobs/import", json={**d, "token": token(phone_home)},
+                          headers={"Origin": PHONE, "tailscale-user-login": "other@example.test"}).status_code in (401, 403)
+        assert not (tmp_path / "manual_jobs.db").exists()
         assert desk.post("/jobs/import", json=d, headers={"Origin": DESKTOP}).status_code == 201
         assert desk.post("/jobs/import", json=d, headers={"Origin": DESKTOP}).status_code == 409
         assert "Tools Intern" in desk.get("/?relevance=possible").text
