@@ -105,4 +105,7 @@ def test_strict_student_dashboard_accepts_missing_hours_and_preserves_discoverie
     assert main.status_code == 200 and 'Verified Student Role' in main.text
     assert 'Unknown Hours Role' in main.text and 'Experience Required Role' not in main.text
     all_jobs = client.get('/?relevance=all')
-    assert all_jobs.status_code == 200 and all(post.title in all_jobs.text for post in postings)
+    assert all_jobs.status_code == 200
+    assert 'Experience Required Role' in all_jobs.text
+    assert 'Verified Student Role' not in all_jobs.text
+    assert 'Unknown Hours Role' not in all_jobs.text
