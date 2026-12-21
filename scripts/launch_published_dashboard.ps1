@@ -158,9 +158,11 @@ function Stop-OwnedDashboard($Listener, [switch]$PublishedOnly, [int]$ReleaseTim
     if (-not $owned) { throw 'The port owner could not be verified as this AJob installation.' }
     # Recheck creation time and port ownership immediately before termination;
     # persisted PIDs can be stale or recycled after a Windows restart.
+    # Retry only an empty socket observation; any nonempty ambiguity is final.
+    $stillListening = @(Get-DashboardListeners -WaitForFirst)
     $current = Get-AJobProcess ([int]$owned.ProcessId)
-    $stillListening = @(Get-DashboardListeners | Where-Object { $_.OwningProcess -eq $owned.ProcessId })
-    if (-not $current -or $current.CreationDate -ne $owned.CreationDate -or -not $stillListening -or
+    if ($stillListening.Count -ne 1 -or $stillListening[0].OwningProcess -ne $owned.ProcessId -or
+        -not $current -or $current.CreationDate -ne $owned.CreationDate -or
         ($PublishedOnly -and -not (Test-PublishedProcess $current))) {
         throw 'The port owner changed during launch; no process was stopped.'
     }
