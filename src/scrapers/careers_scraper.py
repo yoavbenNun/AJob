@@ -177,7 +177,14 @@ class CareersScraper:
                                          closure_snapshot=metrics.pop('_closure_snapshot', None),
                                          collection_metrics=metrics)
             except Exception as error:
-                return CompanyScanResult(company=company, error=f"Official careers feed failed: {type(error).__name__}", failure_details=source_failure(error))
+                details = source_failure(error)
+                if (urlsplit(company.careers_url).hostname == 'careers.qualcomm.com'
+                        and details.get('http_status') == 429
+                        and type(getattr(error, 'qualcomm_retry_seconds', None)) is int):
+                    details.update(qualcomm_retry_seconds=error.qualcomm_retry_seconds,
+                                   qualcomm_retry_hint=error.qualcomm_retry_hint,
+                                   stage=error.qualcomm_stage)
+                return CompanyScanResult(company=company, error=f"Official careers feed failed: {type(error).__name__}", failure_details=details)
         if supports_public_feed(company):
             try:
                 jobs = scan_public_feed(company, max(1, self.timeout_ms // 1000), self.max_pages)

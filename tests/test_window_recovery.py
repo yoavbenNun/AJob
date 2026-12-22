@@ -447,3 +447,117 @@ def test_source_health_failure_does_not_change_scan_or_delivery(environment, tmp
     assert path.read_text(encoding="utf-8") == '{"unrelated": true}'
     assert len(calls) == len(sent) == 1
     assert "Source health snapshot not published" in caplog.text
+
+
+@pytest.mark.parametrize('delay', [1800, 4 * 3600])
+def test_qualcomm_rate_limit_is_source_specific_and_persists_across_wakes(environment, delay):
+    repo, clock = environment
+    companies = COMPANIES + [Company('Qualcomm', 'https://careers.qualcomm.com/careers')]
+    calls = []
+
+    def scan(remaining, store, run, slot, **options):
+        calls.append([c.name for c in remaining])
+        statuses = []
+        for company in remaining:
+            limited = company.name == 'Qualcomm' and len(calls) == 1
+            metrics = {'status': 'failed' if limited else 'full'}
+            if limited:
+                metrics['failure_details'] = {'http_status': 429, 'qualcomm_retry_seconds': delay}
+            statuses.append(metrics['status'])
+            store.record_metrics(run, company.name, metrics)
+        return DurableSummary(status='partial' if 'failed' in statuses else 'full',
+                              failures=statuses.count('failed'))
+
+    def wake():
+        return scheduled_tick(companies, repo, SETTINGS, clock=clock, scanner=scan,
+                              sender=lambda *args: None)
+
+    assert wake() == 1
+    store = WindowStore(repo, clock)
+    try:
+        assert store.qualcomm_cooldowns() == {'Qualcomm': clock() + timedelta(seconds=delay)}
+        assert store.workday_cooldowns() == {}
+    finally:
+        store.close()
+    if delay == 1800:
+        clock.advance(minutes=29)
+        wake()
+        assert calls == [['Synthetic', 'Qualcomm']]
+        clock.advance(minutes=1)
+        assert wake() == 0
+        assert calls[-1] == ['Qualcomm']
+    else:
+        clock.advance(hours=3)
+        wake()
+        assert calls == [['Synthetic', 'Qualcomm'], ['Synthetic']]
+        store = WindowStore(repo, clock)
+        try:
+            assert store.report(1)[1]['source_coverage']['deferred'] == 1
+            assert store.qualcomm_cooldowns() == {'Qualcomm': clock() + timedelta(hours=1)}
+            assert store.workday_cooldowns() == {}
+        finally:
+            store.close()
+        clock.advance(hours=1)
+        wake()
+        assert calls[-1] == ['Qualcomm']
+
+
+def test_qualcomm_backoff_does_not_delay_another_failed_source(environment):
+    repo, clock = environment
+    companies = COMPANIES + [Company('Qualcomm', 'https://careers.qualcomm.com/careers')]
+    calls = []
+
+    def scan(remaining, store, run, slot, **options):
+        calls.append([c.name for c in remaining])
+        for company in remaining:
+            metrics = {'status': 'failed' if len(calls) == 1 else 'full'}
+            if company.name == 'Qualcomm':
+                metrics['failure_details'] = {'http_status': 429, 'qualcomm_retry_seconds': 1800}
+            store.record_metrics(run, company.name, metrics)
+        return DurableSummary(status='failed' if len(calls) == 1 else 'full',
+                              failures=len(remaining) if len(calls) == 1 else 0)
+
+    def wake():
+        return scheduled_tick(companies, repo, SETTINGS, clock=clock, scanner=scan,
+                              sender=lambda *args: None)
+
+    assert wake() == 1
+    clock.advance(minutes=5)
+    assert wake() == 1
+    assert calls == [['Synthetic', 'Qualcomm'], ['Synthetic']]
+    store = WindowStore(repo, clock)
+    try:
+        assert store.report(1)[0]['source_coverage'] == {'completed': 1, 'expected': 2, 'deferred': 1}
+    finally:
+        store.close()
+
+
+def synthetic_qualcomm_limited_worker(company, timeout, pages, headless, pipe):
+    import os
+    if os.name != 'nt':
+        os.setsid()
+    pipe.send(('error', 'SourceFetchError', {
+        'stage': 'search', 'http_status': 429, 'qualcomm_retry_seconds': 10**18,
+        'qualcomm_retry_hint': True,
+    }))
+    pipe.close()
+
+
+def test_budgeted_worker_preserves_qualcomm_hint_and_enormous_delay(environment):
+    from src.scrapers.budgeted_scan import scan_with_budgets
+    repo, clock = environment
+    company = Company('Qualcomm', 'https://careers.qualcomm.com/careers')
+    store = WindowStore(repo, clock)
+    try:
+        slot = 'synthetic-qualcomm-worker'
+        run = store.start_run(slot)
+        result = scan_with_budgets([company], store, run, slot,
+                                   source_seconds=15, scan_seconds=30,
+                                   worker=synthetic_qualcomm_limited_worker)
+        assert result.status == 'failed' and result.failures == 1
+        assert result.metrics[0]['failure_details']['qualcomm_retry_hint'] is True
+        assert result.metrics[0]['failure_details']['qualcomm_retry_seconds'] == 10**18
+        assert store.qualcomm_cooldowns() == {'Qualcomm': datetime.max.replace(tzinfo=timezone.utc)}
+        assert store.workday_cooldowns() == {}
+    finally:
+        store.close()

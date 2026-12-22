@@ -1,6 +1,10 @@
 """Bounded ordinary public searches used by Qualcomm's official careers portal."""
 import json
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from math import ceil
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
@@ -12,6 +16,28 @@ from src.scrapers.greenhouse import html_text
 
 ORIGIN = 'https://careers.qualcomm.com'
 SEARCHES = ('student', 'intern', 'junior software', 'graduate software')
+RATE_LIMIT_FALLBACK_SECONDS = 30 * 60
+
+
+def retry_after_seconds(error, now=None):
+    """Accept delta seconds or HTTP date; never retain raw response headers."""
+    raw = error.headers.get('Retry-After', '') if error.headers is not None else ''
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    raw = raw.strip()
+    if raw.isascii() and raw.isdigit():
+        raw = raw.lstrip('0') or '0'
+        # A valid enormous delay must never turn into a short fallback.
+        return int(raw) if len(raw) <= 18 else 10**18
+    if len(raw) > 120:
+        return None
+    try:
+        target = parsedate_to_datetime(raw)
+        if target.tzinfo is None:
+            return None
+        return max(0, ceil((target - (now or datetime.now(timezone.utc))).total_seconds()))
+    except (ValueError, TypeError, OverflowError):
+        return None
 
 
 def fetch_jobs(company, timeout_ms):
@@ -28,10 +54,19 @@ def fetch_jobs(company, timeout_ms):
             raise TimeoutError('Qualcomm source budget exceeded')
         request = Request(ORIGIN + path + '?' + urlencode({'domain': 'qualcomm.com', **values}),
                           headers={'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json'})
-        with urlopen(request, timeout=min(timeout, remaining)) as response:
-            if urlsplit(response.geturl()).hostname != 'careers.qualcomm.com':
-                raise ValueError('Unexpected Qualcomm redirect')
-            payload = json.load(response)
+        try:
+            with urlopen(request, timeout=min(timeout, remaining)) as response:
+                if urlsplit(response.geturl()).hostname != 'careers.qualcomm.com':
+                    raise ValueError('Unexpected Qualcomm redirect')
+                payload = json.load(response)
+        except HTTPError as error:
+            if error.code == 429:
+                hint = retry_after_seconds(error)
+                error.qualcomm_retry_seconds = hint if hint is not None else RATE_LIMIT_FALLBACK_SECONDS
+                error.qualcomm_retry_hint = hint is not None
+                error.qualcomm_stage = 'search' if path == '/api/pcsx/search' else 'detail'
+            error.close()
+            raise
         if (not isinstance(payload, dict) or payload.get('status') != 200
                 or not isinstance(payload.get('data'), dict)):
             raise ValueError('Invalid Qualcomm response')
