@@ -93,3 +93,42 @@ def test_senior_never_auto_matches_even_with_verified_detail():
 def test_without_profile_or_detail_remains_unclassified():
     assert project([employer_hint()])[0].preview_classification == "unclassified"
     assert project([employer_hint()], [detail()], profile=None)[0].preview_classification == "unclassified"
+
+
+@pytest.mark.parametrize("requirement, expected", [
+    ("Currently enrolled in a bachelor's degree in Mechanical Engineering or Biomedical Engineering only.",
+     ("possible", "confirm_study_evidence")),
+    ("Currently enrolled in a Medical Science degree. Clinical ultrasound background is required.",
+     ("possible", "confirm_study_evidence")),
+    ("Currently enrolled in an M.Sc. or Ph.D. program only.",
+     ("excluded", "candidate_ineligible")),
+    ("Currently enrolled in Electrical Engineering degree only.",
+     ("possible", "confirm_study_evidence")),
+    ("Currently enrolled in a B.Sc. Software Engineering degree.",
+     ("relevant", "verified_student")),
+])
+def test_degree_scope_preview_is_not_a_posting_decision(monkeypatch, requirement, expected):
+    """Document Stage A's domain-mismatch limitation without altering its rules."""
+    from src.notifications.alert_intake import _BOARDS
+
+    company = "Example Lab"
+    board = "examplelab.wd5.myworkdayjobs.com/en-US/External"
+    monkeypatch.setitem(_BOARDS, company, board)
+    config = [Company(company, "https://" + board)]
+    url = config[0].careers_url + "/job/Haifa/Student_JR22222"
+    hint, = intake_alerts(
+        [AlertItem(company, company, NOW, TITLE, url, PLACE)], config, now=NOW
+    )
+    job = JobPosting(TITLE, company, PLACE, url,
+                     "Develop synthetic software test systems in Python.",
+                     requirement + " Part-time, 20 hours per week.")
+    assert decide(job, PROFILE) == expected
+    lead, = project_alert_leads(
+        [hint], [VerifiedEmployerDetail(job, company)], config, profile=PROFILE, now=NOW
+    )
+    assert (lead.preview_classification, lead.preview_reason) == expected
+    # The synthetic label is not an actual inbox or eligibility status, even
+    # when Stage A's preview is possible for an explicit degree mismatch.
+    assert lead.hint.classification == "unclassified"
+    assert job.stage_a_classification is None
+    assert job.stage_a_reason is None
