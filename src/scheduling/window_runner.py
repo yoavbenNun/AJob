@@ -54,10 +54,15 @@ def scheduled_tick(companies, repository, settings, *, recommendations=None,
                 completed = store.completed_sources(slot)
                 pending = [c for c in companies if c.enabled and c.name not in completed]
                 cooldowns = store.workday_cooldowns()
+                qualcomm_cooldowns = store.qualcomm_cooldowns()
+                for name, until in qualcomm_cooldowns.items():
+                    cooldowns[name] = max(until, cooldowns.get(name, until))
                 remaining = [c for c in pending if c.name not in cooldowns]
                 deferred = [c for c in pending if c.name in cooldowns]
                 for company in deferred:
-                    metrics = dict(status='partial', error_type='WorkdayRateLimitCooldown')
+                    reason = ('QualcommRateLimitCooldown' if company.name in qualcomm_cooldowns
+                              else 'WorkdayRateLimitCooldown')
+                    metrics = dict(status='partial', error_type=reason)
                     store.record_metrics(run_id, company.name, metrics)
                     print(json.dumps(dict(event='source_deferred', company=company.name,
                                           reason=metrics['error_type'],

@@ -157,7 +157,29 @@ class WindowStore(ScanStore):
                 delay = max(delay, _WORKDAY_FALLBACK_SECONDS[step])
                 metrics = dict(metrics, workday_fallback_step=step)
             metrics = dict(metrics, workday_retry_not_before=stamp(now + timedelta(seconds=delay)))
+        delay = details.get('qualcomm_retry_seconds')
+        if company == 'Qualcomm' and details.get('http_status') == 429 and type(delay) is int and delay >= 0:
+            # Honor all valid server hints without shortening long delays.
+            try:
+                until = self.clock() + timedelta(seconds=delay)
+            except OverflowError:
+                until = datetime.max.replace(tzinfo=timezone.utc)
+            metrics = dict(metrics, qualcomm_retry_not_before=stamp(until))
         super().record_metrics(run_id, company, metrics)
+
+    def qualcomm_cooldowns(self):
+        now = self.clock()
+        until = now
+        for row in self.execute("SELECT metrics FROM scan_source_metrics WHERE company=? AND metrics LIKE ?",
+                                ('Qualcomm', '%"qualcomm_retry_not_before"%')):
+            raw = json.loads(row['metrics']).get('qualcomm_retry_not_before')
+            try:
+                candidate = datetime.fromisoformat(raw)
+            except (TypeError, ValueError):
+                continue
+            if candidate.tzinfo is not None:
+                until = max(until, candidate)
+        return {'Qualcomm': until} if until > now else {}
 
     def workday_cooldowns(self):
         now = self.clock()
@@ -198,7 +220,7 @@ class WindowStore(ScanStore):
             )
         ]
         deferred = {name for name, metric in current_metrics
-                    if metric.get('error_type') == 'WorkdayRateLimitCooldown'}
+                    if metric.get('error_type') in {'WorkdayRateLimitCooldown', 'QualcommRateLimitCooldown'}}
         deferred &= expected - completed
         # Older senders deserialize persisted run summaries into a strict
         # dataclass. Keep its JSON unchanged for safe rollback, and put the
@@ -217,6 +239,13 @@ class WindowStore(ScanStore):
             waits = [until for name, until in self.workday_cooldowns().items()
                      if name in eligible and until <= latest_start]
             retry_at = max([retry_at, *waits])
+            # Do not delay other incomplete sources. Only postpone this window's
+            # retry when Qualcomm is its sole unfinished source and can resume
+            # within the existing retry deadline.
+            if eligible == {'Qualcomm'}:
+                until = self.qualcomm_cooldowns().get('Qualcomm')
+                if until is not None and until <= latest_start:
+                    retry_at = max(retry_at, until)
         with self.transaction():
             self.validate_write()
             if current_metrics:

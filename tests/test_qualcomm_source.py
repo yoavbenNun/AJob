@@ -170,3 +170,52 @@ def test_existing_company_configuration_only_switches_qualcomm():
     assert len([c for c in companies if c.name == 'Qualcomm']) == 1
     assert company.careers_url == COMPANY.careers_url
     assert company.job_url_patterns == ('/careers/job/',)
+
+
+@pytest.mark.parametrize('header,expected,hint', [('7200', 7200, True), ('0', 0, True),
+                                              ('000000000000000000030', 30, True),
+                                              ('0' * 24, 0, True),
+                                              ('9' * 5000, 10**18, True),
+                                                ('invalid', 1800, False), ('', 1800, False)])
+def test_qualcomm_retry_hint_is_bounded_metadata_only(monkeypatch, header, expected, hint):
+    read = Mock(side_effect=HTTPError('https://careers.qualcomm.com/', 429, 'blocked',
+                                    {'Retry-After': header, 'X-Test-Extra': 'never stored'}, None))
+    monkeypatch.setattr(qualcomm, 'urlopen', read)
+    result = CareersScraper(Mock()).scan_company(COMPANY)
+    assert result.error and not result.jobs
+    assert result.failure_details['stage'] == 'search'
+    assert result.failure_details['qualcomm_retry_seconds'] == expected
+    assert result.failure_details['qualcomm_retry_hint'] == hint
+    assert 'never stored' not in str(result.failure_details)
+    assert read.call_count == 1
+
+
+def test_qualcomm_retry_after_http_date():
+    from datetime import timezone
+    error = HTTPError('https://careers.qualcomm.com/', 429, 'blocked',
+                      {'Retry-After': 'Wed, 01 Jul 2026 07:17:00 GMT'}, None)
+    assert qualcomm.retry_after_seconds(error, datetime(2026, 7, 1, 5, 17, tzinfo=timezone.utc)) == 7200
+
+
+@pytest.mark.parametrize('status', [403, 500])
+def test_qualcomm_nonrate_errors_have_no_cooldown(monkeypatch, status):
+    read = Mock(side_effect=HTTPError('https://careers.qualcomm.com/', status, 'failure',
+                                     {'Retry-After': '7200'}, None))
+    monkeypatch.setattr(qualcomm, 'urlopen', read)
+    result = CareersScraper(Mock()).scan_company(COMPANY)
+    assert result.error and 'qualcomm_retry_seconds' not in result.failure_details
+    assert read.call_count == 1
+
+
+def test_qualcomm_detail_429_stops_remaining_searches(monkeypatch):
+    calls = []
+    def read(request, timeout):
+        calls.append(request.full_url)
+        if '/position_details?' in request.full_url:
+            raise HTTPError(request.full_url, 429, 'blocked', {'Retry-After': '3600'}, None)
+        return Reply(dict(status=200, data=dict(count=1, positions=[deepcopy(FIXTURE)])), request.full_url)
+    monkeypatch.setattr(qualcomm, 'urlopen', read)
+    result = CareersScraper(Mock()).scan_company(COMPANY)
+    assert result.error and not result.jobs and len(calls) == 2
+    assert result.failure_details['stage'] == 'detail'
+    assert result.failure_details['qualcomm_retry_seconds'] == 3600
