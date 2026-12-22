@@ -62,6 +62,11 @@
   ID, and reuse stored URLs before persistence to preserve status and mail history.
   Confirm a facet affects the JSON response before relying on it; the web UI's
   Student Programs parameter alone may return unfiltered JSON.
+  The old job detail URL can redirect to AtoZ; the same official search JSON
+  supplies distinct full description, basic and preferred qualification fields.
+  Bind those fields to the validated requisition and country. Never substitute
+  description_short or mark a generic redirect/loading shell as verified detail;
+  missing full fields remain incomplete coverage.
 
 - Workday HTML cleanup can remove list markers and blank lines; test role previews
   against the stored plain text, and keep adjacent restrictions with their duties.
