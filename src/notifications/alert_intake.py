@@ -54,6 +54,7 @@ class AlertHint:
     received_at: datetime
     coverage: str = "partial"
     classification: str = "unclassified"
+    claimed_location: str = ""
 
 
 def _clean_text(value: object, limit: int) -> str | None:
@@ -150,9 +151,10 @@ def intake_alerts(
             # an Israeli alias could survive depending on input order.
             conflicts.add(key)
             continue
-        hint = AlertHint(item.company, requisition, title, url, evidence, item.received_at)
+        hint = AlertHint(item.company, requisition, title, url, evidence, item.received_at,
+                         claimed_location=location)
         previous = accepted.get(key)
-        if previous and (previous.title, previous.location_evidence) != (title, evidence):
+        if previous and (previous.title, previous.claimed_location.casefold()) != (title, location.casefold()):
             conflicts.add(key)
         elif previous is None or previous.received_at < hint.received_at:
             accepted[key] = hint
@@ -245,7 +247,8 @@ def intake_linkedin_creation_text(
         if evidence == "foreign":
             conflicts.add(requisition)
             continue
-        hint = AlertHint(company, requisition, title, url, evidence, received_at)
+        hint = AlertHint(company, requisition, title, url, evidence, received_at,
+                         claimed_location=location)
         candidate = hint, location.casefold()
         if requisition in accepted and accepted[requisition] != candidate:
             conflicts.add(requisition)
