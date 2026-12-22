@@ -145,3 +145,91 @@ def test_partial_scan_preserves_ignored_alias_and_notification_history(store):
     assert store.repository.get_by_id(original.id).status == "ignored"
     assert tuple(store.execute("SELECT * FROM notification_outbox WHERE job_id=?", (original.id,)).fetchone()) == history
     assert len(store.execute("SELECT * FROM notification_outbox").fetchall()) == 2
+
+
+def _complete_row(identity=900001):
+    return dict(row(identity),
+                description="<p>Develop and test software in Python.</p><p>Build data services.</p>",
+                basic_qualifications="Currently enrolled in a software engineering degree.<br/>"
+                                     "At least two semesters remaining.",
+                preferred_qualifications="Familiarity with cloud tools. R&amp;D experience.",
+                description_short="Build software...")
+
+
+def test_complete_amazon_detail_is_bound_to_validated_listing(monkeypatch):
+    posting = _complete_row()
+    monkeypatch.setattr(amazon, "_fetch", lambda _u, _t: dict(hits=1, jobs=[posting]))
+    result = CareersScraper(None, timeout_ms=2000).scan_company(company())
+    assert not result.error and len(result.jobs) == 1
+    job = result.jobs[0]
+    assert job.location == "Haifa, ISR" and amazon.amazon_job_id(job.job_url) == "900001"
+    assert "Develop and test software" in job.description
+    assert "Basic qualifications\nCurrently enrolled" in job.requirements
+    assert "Preferred qualifications\nFamiliarity" in job.requirements
+    assert "R&D experience." in job.requirements
+    assert "At least two semesters remaining." in job.requirements
+    assert "Build software..." not in job.description
+    from src.scrapers.careers_scraper import _enrich_job
+    assert _enrich_job(None, job, 1000) is None  # No browser/redirect read.
+
+
+@pytest.mark.parametrize("changed", [
+    {"description": None},
+    {"description": "Access denied"},
+    {"description": "A truncated introduction..."},
+    {"basic_qualifications": None},
+    {"basic_qualifications": "Page not found"},
+    {"preferred_qualifications": ["invalid type"]},
+    {"basic_qualifications": "x" * 6001},
+])
+def test_incomplete_amazon_fields_never_become_verified_detail(monkeypatch, changed):
+    posting = {**_complete_row(), **changed}
+    monkeypatch.setattr(amazon, "_fetch", lambda _u, _t: dict(hits=1, jobs=[posting]))
+    result = CareersScraper(None, timeout_ms=2000).scan_company(company())
+    assert len(result.jobs) == 1
+    job = result.jobs[0]
+    assert not job.description and not job.requirements
+    from src.scrapers.careers_scraper import _enrich_job
+    assert _enrich_job(None, job, 1000) == "JobDetailUnavailable"
+
+
+def test_amazon_later_valid_duplicate_upgrades_incomplete_detail(monkeypatch):
+    def fetch(url, _timeout):
+        term = parse_qs(urlsplit(url).query)["base_query"][0]
+        posting = _complete_row() if term == "software intern" else row(900001)
+        return dict(hits=1, jobs=[posting])
+    monkeypatch.setattr(amazon, "_fetch", fetch)
+    result = CareersScraper(None, timeout_ms=2000).scan_company(company())
+    assert not result.error and len(result.jobs) == 1
+    assert "Basic qualifications" in result.jobs[0].requirements
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_amazon_worker_reports_full_only_for_verified_detail(monkeypatch, complete):
+    posting = _complete_row() if complete else row(900001)
+    monkeypatch.setattr(amazon, "_fetch", lambda _u, _t: dict(hits=1, jobs=[posting]))
+    class NoBrowser:
+        def __init__(self, _headless):
+            pass
+        def new_page(self):
+            pytest.fail("Amazon listing detail must not use generic browser navigation")
+        def close(self):
+            pass
+    class Pipe:
+        def __init__(self):
+            self.events = []
+        def send(self, event):
+            self.events.append(event)
+        def close(self):
+            pass
+    pipe = Pipe()
+    monkeypatch.setattr(budgeted_scan, "LazyBrowser", NoBrowser)
+    monkeypatch.setattr(budgeted_scan.os, "setsid", lambda: None, raising=False)
+    budgeted_scan.source_worker(company(), 2000, 2, True, pipe)
+    [(kind, accepted, job, verified)] = [event for event in pipe.events if event[0] == "job"]
+    assert accepted and verified == complete
+    if complete:
+        assert ("done",) in pipe.events and "Basic qualifications" in job.requirements
+    else:
+        assert ("error", "JobDetailUnavailable") in pipe.events
+        assert ("invalid_description",) in pipe.events

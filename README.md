@@ -142,6 +142,15 @@ Open `http://127.0.0.1:8001`. With no cloud configuration, the dashboard creates
 SQLite stores in `data/`; it initially has no discoveries. `--dry-run` previews
 source configuration without fetching career sites or sending mail.
 
+PDF resume export uses a temporary offline browser context. Windows uses the
+already-installed Edge browser, with Playwright Chromium as a fallback; Linux
+uses the Chromium installed during setup. If neither supported browser is
+available, PDF export reports an error instead of downloading software at export
+time. Arial (Windows) or DejaVu Sans (Linux) fonts must be available. Use a fresh virtual environment when upgrading from the previous
+ReportLab-based exporter; installing a shorter requirements list over an old
+environment does not uninstall obsolete packages. The release updater already
+creates a fresh environment for each new release.
+
 To scan a single configured employer manually, without email:
 
 ```powershell
