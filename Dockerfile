@@ -9,7 +9,7 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
 
 # Bootstrap the bundled Node loader before Playwright can install browser deps.
 RUN apt-get update \
-    && apt-get install --no-install-recommends -y libatomic1 \
+    && apt-get install --no-install-recommends -y libatomic1 fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./

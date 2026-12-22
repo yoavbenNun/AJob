@@ -1,5 +1,6 @@
 """Bounded discovery via the public JSON endpoint used by Amazon's search UI."""
 
+from html import unescape
 from http.client import HTTPException
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import urlopen
@@ -7,6 +8,7 @@ import json
 import re
 import time
 
+from src.job_content import clean_job_text, description_problem
 from src.models import JobPosting
 from src.urls import canonical_url
 
@@ -63,6 +65,36 @@ def _fetch(endpoint, timeout):
         return json.loads(body)
 
 
+def _detail_field(value):
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    # Amazon sometimes uses only <br> separators in otherwise plain text.
+    text = unescape(clean_job_text(re.sub(r"<br\s*/?>", "\n", value, flags=re.I)))
+    if (description_problem(text) or re.search(r"</?[a-z][^>]*>", text, re.I)
+            or text.rstrip().endswith(("...", "\u2026"))):
+        return ""
+    return text
+
+
+def listing_detail(row):
+    """Accept full named job fields, never the short listing excerpt."""
+    description = _detail_field(row.get("description"))
+    basic = _detail_field(row.get("basic_qualifications"))
+    preferred_raw = row.get("preferred_qualifications")
+    preferred = _detail_field(preferred_raw)
+    if not description or not basic or (preferred_raw not in (None, "") and not preferred):
+        return "", ""
+    # Length bounds match the stored detail/requirements contract. Do not
+    # silently truncate a mandatory qualification or role description.
+    requirements = "Basic qualifications\n" + basic
+    if preferred:
+        requirements += "\nPreferred qualifications\n" + preferred
+    detail = description + "\n\n" + requirements
+    if len(detail) > 20_000 or len(requirements) > 6_000:
+        return "", ""
+    return detail, requirements
+
+
 def discover(company, timeout_ms, max_pages):
     """Return usable jobs and a partial flag; do not use as closure evidence."""
     jobs = {}
@@ -108,10 +140,19 @@ def discover(company, timeout_ms, max_pages):
                 if identity in seen:
                     partial = True
                 seen.add(identity)
-                jobs.setdefault(identity, JobPosting(
+                description, requirements = listing_detail(row)
+                posting = jobs.setdefault(identity, JobPosting(
                     title.strip(), company.name, f"{city.strip()}, ISR", canonical_url(url),
+                    description=description, requirements=requirements,
                     source=company.careers_url,
                 ))
+                # A later search may return full fields missing from the first
+                # one; only upgrade a consistent, identity-validated listing.
+                if (not posting.description and description
+                        and posting.title == title.strip()
+                        and posting.location == f"{city.strip()}, ISR"):
+                    posting.description = description
+                    posting.requirements = requirements
             if offset + len(rows) >= payload["hits"]:
                 break
             if len(rows) < PAGE_SIZE:

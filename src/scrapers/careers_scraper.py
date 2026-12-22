@@ -652,6 +652,15 @@ def _listing_signature(page: Page) -> tuple[str, ...]:
 
 def _enrich_job(browser: Browser, job: JobPosting, timeout_ms: int) -> str | None:
     """Populate full page text and a focused requirements excerpt, best effort."""
+    if supports_amazon(Company(name=job.company, careers_url=job.source)):
+        # The verified public search JSON carries full description and basic
+        # qualifications. The old job page now redirects to AtoZ; a generic
+        # browser body is not verified evidence of this requisition.
+        if (amazon_job_id(job.job_url) is not None and job.description
+                and job.requirements.startswith("Basic qualifications\n")
+                and not description_problem(job.description, job.requirements)):
+            return None
+        return 'JobDetailUnavailable'
     if urlsplit(job.source).hostname == "earnix.com":
         if job.description:
             return None
