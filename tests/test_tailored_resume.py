@@ -191,3 +191,58 @@ def test_pdf_generation_supports_hebrew_contact_text(tmp_path: Path) -> None:
     from pypdf import PdfReader
     text = "\n".join(page.extract_text() or "" for page in PdfReader(artifacts.pdf_path).pages)
     assert "ןונ ןב באוי" in text or "יואב בן נון" in text
+
+
+def test_pdf_offline_renderer_preserves_page_text_links_and_fonts_in_async_context(tmp_path: Path) -> None:
+    import asyncio
+    from pypdf import PdfReader
+
+    profile, job, match = _inputs()
+    name = "\u05d3\u05e0\u05d4 \u05dc\u05d5\u05d9"
+    profile = replace(profile, name=name, location="\u05d7\u05d9\u05e4\u05d4, Israel",
+                      summary="Synthetic <b>literal</b> text, Python 3.",
+                      projects="Synthetic project",
+                      links=("https://example.com/project",))
+
+    async def export():
+        return create_resume_artifacts(
+            profile, job, match, tmp_path, approved=True,
+            approved_change_ids=("professional_format",),
+        )
+
+    reader = PdfReader(asyncio.run(export()).pdf_path)
+    assert len(reader.pages) == 1
+    page = reader.pages[0]
+    text = page.extract_text()
+    assert name in text or name[::-1] in text
+    assert "Synthetic <b>literal</b> text, Python 3." in text
+    assert "Python" in text
+    assert any(annotation.get_object().get("/A", {}).get("/URI") == profile.links[0]
+               for annotation in page.get("/Annots") or ())
+    fonts = page["/Resources"]["/Font"].get_object()
+    assert fonts
+    # Chromium should emit embedded fonts with extractable text, not a raster.
+    assert any("/ToUnicode" in font.get_object() for font in fonts.values())
+    assert any("/FontFile2" in descendant.get_object()["/FontDescriptor"].get_object()
+               for font in fonts.values()
+               for descendant in font.get_object().get("/DescendantFonts", []))
+
+
+def test_pdf_renderer_without_supported_browser_fails_without_artifacts_or_download(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    import playwright.sync_api
+
+    profile, job, match = _inputs()
+    launch = MagicMock(side_effect=playwright.sync_api.Error("Synthetic missing browser"))
+    manager = MagicMock()
+    manager.__enter__.return_value = SimpleNamespace(chromium=SimpleNamespace(launch=launch))
+    monkeypatch.setattr(playwright.sync_api, "sync_playwright", lambda: manager)
+
+    with pytest.raises(OSError, match="Local Chromium PDF export unavailable"):
+        create_resume_artifacts(profile, job, match, tmp_path, approved=True,
+                                approved_change_ids=("professional_format",))
+    import sys
+    assert launch.call_count == (2 if sys.platform == "win32" else 1)
+    assert not list(tmp_path.glob("*.pdf"))
+    assert not list(tmp_path.glob("*.docx"))

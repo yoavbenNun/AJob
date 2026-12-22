@@ -294,93 +294,114 @@ def _add_docx_section(
 
 
 def _write_pdf(profile: ResumeProfile, target: Path) -> None:
-    from reportlab.lib.enums import TA_CENTER
-    from reportlab.lib.pagesizes import letter
-    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-    from reportlab.lib.units import inch
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
-    from reportlab.platypus import Paragraph, SimpleDocTemplate
-    from xml.sax.saxutils import escape
+    """Render a local, offline text PDF with the existing Chromium dependency."""
+    from concurrent.futures import ThreadPoolExecutor
 
-    styles = getSampleStyleSheet()
+    # FastAPI's async route also calls this synchronous export. Playwright's
+    # sync API needs its own thread, isolated from that running event loop.
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        executor.submit(_render_resume_pdf, profile, target).result()
+
+
+def _render_resume_pdf(profile: ResumeProfile, target: Path) -> None:
+    from base64 import b64encode
+    from html import escape
+    import sys
+    from urllib.parse import urlsplit
+    from playwright.sync_api import Error, sync_playwright
+
     resume_text = "\n".join(
-        (
-            profile.name, profile.location, profile.summary, profile.experience,
-            profile.projects, profile.education, *profile.skills,
-        )
+        (profile.name, profile.location, profile.summary, profile.experience,
+         profile.projects, profile.education, *profile.skills)
     )
-    regular_font, bold_font = _pdf_font_paths(
+    regular, bold = _pdf_font_paths(
         require_hebrew=bool(re.search(r"[\u0590-\u05ff]", resume_text))
     )
-    pdfmetrics.registerFont(TTFont("ResumeSans", regular_font))
-    pdfmetrics.registerFont(TTFont("ResumeSansBold", bold_font))
-    name_style = ParagraphStyle(
-        "ResumeName", parent=styles["Title"], fontName="ResumeSansBold",
-        fontSize=18, leading=19, alignment=TA_CENTER, textColor="#000000",
-        spaceAfter=2,
-    )
-    contact_style = ParagraphStyle(
-        "Contact", parent=styles["Normal"], fontName="ResumeSans", fontSize=8.8,
-        leading=10, alignment=TA_CENTER, textColor="#414141", spaceAfter=4,
-    )
-    heading_style = ParagraphStyle(
-        "Section", parent=styles["Heading1"], fontName="ResumeSansBold",
-        fontSize=10.3, leading=11.5, textColor="#000000", spaceBefore=4, spaceAfter=1,
-        keepWithNext=True,
-    )
-    body_style = ParagraphStyle(
-        "Body", parent=styles["BodyText"], fontName="ResumeSans", fontSize=9.2,
-        leading=10.3, textColor="#000000", spaceAfter=0.6,
-    )
-    bullet_style = ParagraphStyle(
-        "Bullet", parent=body_style, leftIndent=10, firstLineIndent=-7,
-    )
-    story = [Paragraph(escape(_pdf_display(profile.name or "Resume")), name_style)]
+    fonts = [b64encode(path.read_bytes()).decode("ascii") for path in (regular, bold)]
+    css = """
+    @page { size: Letter; margin: .46in .64in; }
+    @font-face { font-family: ResumeSans; src: url(data:font/ttf;base64,REGULAR); font-weight: normal; }
+    @font-face { font-family: ResumeSans; src: url(data:font/ttf;base64,BOLD); font-weight: bold; }
+    body { margin: 0; font: 9.2pt/10.3pt ResumeSans, sans-serif; color: black; }
+    h1 { margin: 0 0 2pt; font-size: 18pt; line-height: 19pt; text-align: center; }
+    h2 { margin: 4pt 0 1pt; font-size: 10.3pt; line-height: 11.5pt; break-after: avoid; }
+    p { margin: 0 0 .6pt; overflow-wrap: anywhere; }
+    .contact { text-align: center; color: #414141; font-size: 8.8pt; line-height: 10pt; margin-bottom: 4pt; }
+    .bullet { padding-inline-start: 10pt; text-indent: -7pt; }
+    a { color: #1f4e79; text-decoration: none; }
+    .contact a { color: inherit; }
+    """.replace("REGULAR", fonts[0]).replace("BOLD", fonts[1])
+
+    def paragraph(value: str, style: str = "") -> str:
+        return f'<p dir="auto" class="{style}">{escape(value)}</p>'
+
+    def hyperlink(label: str, url: str) -> str:
+        parsed = urlsplit(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ValueError("Resume hyperlink is not a supported HTTP(S) URL.")
+        return f'<a href="{escape(url, quote=True)}">{escape(label)}</a>'
+
+    sections = [f'<h1 dir="auto">{escape(profile.name or "Resume")}</h1>']
     contact = " | ".join(value for value in (profile.location, profile.email, profile.phone) if value)
     if contact:
-        story.append(Paragraph(escape(_pdf_display(contact)), contact_style))
+        sections.append(paragraph(contact, "contact"))
     profile_links, project_links = _split_profile_links(profile.links)
     if profile_links:
-        link_markup = " | ".join(
-            f'<link href="{escape(url)}" color="#414141">{escape(label)}</link>'
-            for label, url in profile_links
-        )
-        story.append(Paragraph(link_markup, contact_style))
+        markup = " | ".join(hyperlink(label, url) for label, url in profile_links)
+        sections.append(f'<p class="contact">{markup}</p>')
     for heading, content in (
-        ("Summary", profile.summary),
-        ("Technical Skills", ", ".join(profile.skills)),
-        ("Experience", profile.experience),
-        ("Projects", profile.projects),
+        ("Summary", profile.summary), ("Technical Skills", ", ".join(profile.skills)),
+        ("Experience", profile.experience), ("Projects", profile.projects),
         ("Education", profile.education),
     ):
         if not content.strip():
             continue
-        story.append(Paragraph(escape(_pdf_display(heading)), heading_style))
+        sections.append(f"<h2>{heading}</h2>")
         project_link_index = 0
         for line in _content_lines(content):
             is_bullet = _looks_like_bullet(line)
-            clean = line.lstrip("-*• ") if is_bullet else line
-            prefix = "• " if is_bullet else ""
+            clean = line.lstrip("-*\u2022 ") if is_bullet else line
             if heading == "Projects" and clean.casefold() == "git link" and project_link_index < len(project_links):
-                url = project_links[project_link_index]
+                sections.append("<p>" + hyperlink("GitHub repository", project_links[project_link_index]) + "</p>")
                 project_link_index += 1
-                markup = f'<link href="{escape(url)}" color="#1f4e79">GitHub repository</link>'
             else:
-                markup = prefix + escape(_pdf_display(clean.lstrip("| ")))
-            story.append(Paragraph(markup, bullet_style if is_bullet else body_style))
+                sections.append(paragraph(
+                    ("\u2022 " if is_bullet else "") + clean.lstrip("| "),
+                    "bullet" if is_bullet else "",
+                ))
         if heading == "Projects":
             for url in project_links[project_link_index:]:
-                story.append(Paragraph(
-                    f'<link href="{escape(url)}" color="#1f4e79">Project link</link>',
-                    body_style,
-                ))
-    document = SimpleDocTemplate(
-        str(target), pagesize=letter, rightMargin=0.64 * inch, leftMargin=0.64 * inch,
-        topMargin=0.46 * inch, bottomMargin=0.46 * inch,
-        title=f"{profile.name or 'Candidate'} Resume", author=profile.name or "Candidate",
+                sections.append("<p>" + hyperlink("Project link", url) + "</p>")
+
+    html = (
+        '<!doctype html><meta charset="utf-8">'
+        """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'">"""
+        f"<title>{escape(profile.name or 'Candidate')} Resume</title><style>{css}</style>"
+        + "".join(sections)
     )
-    document.build(story)
+    try:
+        with sync_playwright() as pw:
+            # Use the supported, already installed Windows browser first.
+            # If unavailable, try the documented Playwright Chromium setup.
+            # Neither path downloads software or uses a persistent user profile.
+            if sys.platform == "win32":
+                try:
+                    browser = pw.chromium.launch(channel="msedge", timeout=15000)
+                except Error:
+                    browser = pw.chromium.launch(timeout=15000)
+            else:
+                browser = pw.chromium.launch(timeout=15000)
+            try:
+                context = browser.new_context(java_script_enabled=False, accept_downloads=False,
+                                              service_workers="block", offline=True)
+                context.route("**/*", lambda route: route.abort())
+                page = context.new_page()
+                page.set_content(html, wait_until="load")
+                page.pdf(path=str(target), prefer_css_page_size=True, print_background=True)
+            finally:
+                browser.close()
+    except Error as error:
+        raise OSError("Local Chromium PDF export unavailable. Install Chromium using the documented setup.") from error
 
 
 def _verify_artifacts(profile: ResumeProfile, docx_path: Path, pdf_path: Path) -> None:
@@ -486,13 +507,11 @@ def _add_hyperlink(paragraph, label: str, url: str) -> None:
 
 
 def _pdf_font_paths(*, require_hebrew: bool) -> tuple[Path, Path]:
-    reportlab_fonts = Path(__import__("reportlab").__file__).parent / "fonts"
     unicode_candidates = (
         (Path("C:/Windows/Fonts/arial.ttf"), Path("C:/Windows/Fonts/arialbd.ttf")),
         (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"), Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")),
     )
-    fallback = ((reportlab_fonts / "Vera.ttf", reportlab_fonts / "VeraBd.ttf"),)
-    candidates = unicode_candidates if require_hebrew else (*unicode_candidates, *fallback)
+    candidates = unicode_candidates
     try:
         return next(
             (regular, bold) for regular, bold in candidates
