@@ -157,3 +157,98 @@ def intake_alerts(
         elif previous is None or previous.received_at < hint.received_at:
             accepted[key] = hint
     return tuple(hint for key, hint in accepted.items() if key not in conflicts)
+
+
+_LINKEDIN_PATH = re.compile(r"/(?:comm/)?jobs/view/([0-9]{10})/?")
+_LINKEDIN_LINK = "View job:"
+_LINKEDIN_SEPARATOR = re.compile(r"(?m)^-{10,}[ \t]*$")
+
+
+def _linkedin_identity(url: str) -> tuple[str, str] | None:
+    if len(url) > 2048 or any(ch.isspace() or ord(ch) < 32 or ch == "\\" for ch in url):
+        return None
+    try:
+        parts = urlsplit(url)
+        if parts.scheme != "https" or parts.netloc.casefold() != "www.linkedin.com":
+            return None
+        match = _LINKEDIN_PATH.fullmatch(parts.path)
+        if match is None:
+            return None
+        job_id = match.group(1)
+        return "linkedin:" + job_id, "https://www.linkedin.com/jobs/view/" + job_id
+    except ValueError:
+        return None
+
+
+def intake_linkedin_creation_text(
+    body: str,
+    *,
+    authenticated_provider: str | None,
+    received_at: datetime,
+    now: datetime,
+    max_age: timedelta = timedelta(days=3),
+) -> tuple[AlertHint, ...]:
+    """Parse only observed creation-alert plain-text cards, not raw mail/HTML.
+
+    Authentication must be established independently by a future trusted
+    adapter; a claim in the body or an arbitrary email header is not proof.
+    Daily alert formats and integration with any mailbox remain unverified.
+    """
+    if now.utcoffset() is None or max_age <= timedelta(0):
+        raise ValueError("A timezone-aware reference and positive age are required")
+    if (authenticated_provider != "linkedin.com" or not isinstance(body, str)
+            or len(body) > 100_000 or not isinstance(received_at, datetime)
+            or received_at.utcoffset() is None
+            or not now - max_age <= received_at <= now):
+        return ()
+    normalized = body.replace("\r\n", "\n")
+    if "\r" in normalized:
+        return ()
+    if not normalized.startswith("Your job alert has been created:"):
+        return ()
+    accepted: dict[str, tuple[AlertHint, str]] = {}
+    conflicts: set[str] = set()
+    for block in _LINKEDIN_SEPARATOR.split(normalized):
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        links = [index for index, line in enumerate(lines) if line.startswith(_LINKEDIN_LINK)]
+        if not links:
+            continue
+        identities = [_linkedin_identity(lines[index][len(_LINKEDIN_LINK):].strip())
+                      for index in links]
+        valid_ids = {identity[0] for identity in identities if identity is not None}
+        if len(valid_ids) != 1 or any(identity is None for identity in identities):
+            conflicts.update(valid_ids)
+            continue
+        # Repeated link-only lines may correspond to the same card; no HTML
+        # parsing, URL following or arbitrary extraction from other links.
+        if links != list(range(links[0], links[-1] + 1)):
+            conflicts.update(valid_ids)
+            continue
+        start = links[0]
+        if start and lines[start - 1] == "This company is actively hiring":
+            start -= 1
+        # The first card follows the creation heading and notification
+        # sentence; the other cards have exactly the three preceding fields.
+        prefix = lines[:start]
+        if prefix and prefix[0].startswith("Your job alert has been created:"):
+            prefix = prefix[2:] if len(prefix) >= 2 and prefix[1].startswith(
+                "You") and "notifications" in prefix[1] else []
+        if len(prefix) != 3:
+            conflicts.update(valid_ids)
+            continue
+        title, company, location = (_clean_text(value, 300) for value in prefix)
+        if not title or not company or not location:
+            conflicts.update(valid_ids)
+            continue
+        requisition, url = identities[0]
+        evidence = _location_evidence(location)
+        if evidence == "foreign":
+            conflicts.add(requisition)
+            continue
+        hint = AlertHint(company, requisition, title, url, evidence, received_at)
+        candidate = hint, location.casefold()
+        if requisition in accepted and accepted[requisition] != candidate:
+            conflicts.add(requisition)
+        else:
+            accepted[requisition] = candidate
+    return tuple(hint for key, (hint, _) in accepted.items() if key not in conflicts)

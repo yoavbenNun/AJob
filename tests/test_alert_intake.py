@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import unittest
 
 from src.models import Company
-from src.notifications.alert_intake import AlertItem, intake_alerts
+from src.notifications.alert_intake import AlertItem, intake_alerts, intake_linkedin_creation_text
 
 NOW = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
 BOARD = "https://intel.wd1.myworkdayjobs.com/en-US/External"
@@ -98,6 +98,81 @@ class IntakeTests(unittest.TestCase):
 
     def test_cross_check_disabled_company(self):
         self.assertEqual(intake_alerts([item()], [Company("Intel", BOARD, enabled=False)], now=NOW), ())
+
+
+class LinkedInCreationTests(unittest.TestCase):
+    base = "https://www.linkedin.com/"
+    job_id = "1234567890"
+    header = "Your job alert has been created: Synthetic test.\nYou will receive notifications.\n\n"
+    separator = "\n\n" + "-" * 30 + "\n\n"
+
+    def card(self, *, title="Junior engineer", company="Example Lab",
+             location="Haifa, Israel", url=None, repeat=1):
+        url = url or self.base + "comm/jobs/view/" + self.job_id
+        return "\r\n".join([title, company, location, "",
+                            "This company is actively hiring"] +
+                           ["View job: " + url] * repeat)
+
+    def intake(self, *cards, auth="linkedin.com", received_at=NOW):
+        body = self.header + self.separator.join(cards) + "\n\nSee all jobs: ignored"
+        return intake_linkedin_creation_text(body, authenticated_provider=auth,
+                                              received_at=received_at, now=NOW)
+
+    def test_multi_card_repeated_links_and_stripping(self):
+        first = self.card(url=self.base + "comm/jobs/view/" + self.job_id +
+                          "?example=synthetic#fragment", repeat=3)
+        second = self.card(url=self.base + "jobs/view/1234567891")
+        hints = self.intake(first, second, first)
+        self.assertEqual(len(hints), 2)
+        self.assertEqual(hints[0].url, self.base + "jobs/view/" + self.job_id)
+        self.assertEqual(hints[0].requisition, "linkedin:" + self.job_id)
+        self.assertTrue(all(h.coverage == "partial" and h.classification == "unclassified"
+                            for h in hints))
+
+    def test_reject_untrusted_provider_and_stale_mail(self):
+        for auth in (None, "evil.test", "LinkedIn.com"):
+            self.assertEqual(self.intake(self.card(), auth=auth), ())
+        for time in (NOW - timedelta(days=4), NOW + timedelta(seconds=1),
+                     NOW.replace(tzinfo=None)):
+            self.assertEqual(self.intake(self.card(), received_at=time), ())
+
+    def test_malicious_and_noncanonical_paths_rejected(self):
+        good = self.base + "comm/jobs/view/" + self.job_id
+        for url in (good.replace("https://", "http://"),
+                    good.replace("www.linkedin.com", "www.linkedin.com.evil.test"),
+                    good.replace("https://", "https://user@"),
+                    good.replace("linkedin.com", "linkedin.com:443"),
+                    good.replace("linkedin.com", "linkedin.com:444"),
+                    good.replace("/comm/", "/redirect/"),
+                    good.replace("/view/", "/view/%32"),
+                    good + "/extra",
+                    good.replace(self.job_id, "1234")):
+            self.assertEqual(self.intake(self.card(url=url)), ())
+
+    def test_conflicting_id_rejected_regardless_of_order(self):
+        good = self.card()
+        for changes in ({"title": "Different title"}, {"company": "Other Lab"},
+                        {"location": "Tel Aviv, Israel"}, {"location": "Paris, France"}):
+            other = self.card(**changes)
+            self.assertEqual(self.intake(good, other), ())
+            self.assertEqual(self.intake(other, good), ())
+        mixed = good + "\nView job: " + self.base + "jobs/view/1234567891"
+        self.assertEqual(self.intake(mixed), ())
+
+    def test_missing_fields_and_unsupported_body_rejected(self):
+        for changes in ({"title": ""}, {"company": ""}, {"location": ""}):
+            self.assertEqual(self.intake(self.card(**changes)), ())
+        self.assertEqual(intake_linkedin_creation_text(self.card(),
+                         authenticated_provider="linkedin.com", received_at=NOW, now=NOW), ())
+
+    def test_geography_and_unclassified(self):
+        foreign = self.card(location="Paris, France")
+        unknown = self.card(location="Some city")
+        self.assertEqual(self.intake(foreign), ())
+        hint, = self.intake(unknown)
+        self.assertEqual(hint.location_evidence, "unknown")
+        senior, = self.intake(self.card(title="Senior team lead"))
+        self.assertEqual(senior.classification, "unclassified")
 
 
 if __name__ == "__main__":
