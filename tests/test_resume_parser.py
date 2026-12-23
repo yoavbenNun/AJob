@@ -51,6 +51,40 @@ def test_parse_resume_reads_text_file(tmp_path: Path) -> None:
     assert profile.name == "Dana Developer"
 
 
+def test_parse_pdf_resume_preserves_text_and_link_annotations(tmp_path: Path) -> None:
+    from pypdf import PdfWriter
+    from pypdf.annotations import Link
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    # Synthetic PDF only; no browser, network, or personal resume is required.
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({
+            NameObject("/F1"): DictionaryObject({
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            })
+        })
+    })
+    stream = DecodedStreamObject()
+    stream.set_data(b"BT /F1 12 Tf 50 700 Td (Dana Developer) Tj "
+                    b"0 -20 Td (SKILLS) Tj 0 -20 Td (Python, Git) Tj "
+                    b"0 -20 Td (EDUCATION) Tj 0 -20 Td (B.Sc. Computer Science) Tj ET")
+    page[NameObject("/Contents")] = stream
+    url = "https://example.test/portfolio"
+    writer.add_annotation(page_number=0, annotation=Link(rect=(50, 50, 150, 65), url=url))
+    path = tmp_path / "synthetic-resume.pdf"
+    writer.write(path)
+
+    profile = parse_resume(path)
+    assert profile.name == "Dana Developer"
+    assert "Python" in profile.skills and "Git" in profile.skills
+    assert "Computer Science" in profile.education
+    assert profile.links == (url,)
+
+
 def test_extract_resume_text_rejects_unsupported_format(tmp_path: Path) -> None:
     resume_path = tmp_path / "resume.rtf"
     resume_path.write_text("resume", encoding="utf-8")
