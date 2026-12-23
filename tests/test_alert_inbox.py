@@ -3,8 +3,10 @@ from contextlib import closing
 from datetime import datetime, timezone, timedelta
 import sqlite3
 
+import pytest
+
 from src.models import Company, JobPosting, ResumeProfile
-from src.notifications.alert_intake import AlertItem, intake_alert_batch, intake_linkedin_creation_batch
+from src.notifications.alert_intake import AlertItem, intake_alert_batch, intake_linkedin_creation_batch, intake_linkedin_daily_batch
 from src.notifications.alert_inbox import AlertInbox
 from src.notifications.alert_projection import VerifiedEmployerDetail
 
@@ -119,3 +121,76 @@ def test_conflicting_approved_location_labels_block_same_id():
         inbox.ingest(employer())
         inbox.ingest(employer("Tel Aviv, Israel"))
         assert rows(inbox) == ()
+
+
+def daily(*, company="Example Lab", title="Student engineer", location=PLACE,
+          intro_company=None, intro_title=None, tags=(), auth="linkedin.com",
+          received=NOW, url=None):
+    header = (f"Hi Example,\n{intro_company or company} is hiring for a {intro_title or title} role. "
+              'This is based on your alert for " Synthetic search".\n')
+    url = url or ("https://www.linkedin.com/" + "comm/jobs/view/" + "1234567890" + "/?example=test")
+    body = "\n".join([header, title, company, location, *tags, "View job: " + url,
+                      "-" * 30, "See all jobs on LinkedIn: ignored"])
+    return intake_linkedin_daily_batch(body, authenticated_provider=auth,
+                                       received_at=received, now=NOW)
+
+
+@pytest.mark.parametrize("tags", [(), ("This company is actively hiring",),
+                                  ("3 company alumni",)])
+def test_daily_alert_ingest_and_creation_replay(tmp_path, tags):
+    path = tmp_path / "synthetic_daily.db"
+    with closing(sqlite3.connect(path)) as connection:
+        inbox = AlertInbox(connection)
+        inbox.initialize()
+        inbox.ingest(daily(tags=tags))
+        inbox.ingest(linkedin())
+    with closing(sqlite3.connect(path)) as connection:
+        inbox = AlertInbox(connection)
+        lead, = rows(inbox, [detail()])
+        assert lead["kind"] == "needs_evidence"
+        assert lead["preview_classification"] == "unclassified"
+        assert lead["title"] == "Student engineer"
+        assert lead["company"] == "Example Lab"
+        assert lead["url"].endswith("/jobs/view/1234567890")
+        assert "?" not in lead["url"]
+        assert "Synthetic search" not in repr(lead)
+
+
+@pytest.mark.parametrize("changes", [
+    {"intro_company": "Different Lab"}, {"intro_title": "Other role"},
+    {"tags": ("Unsupported tag",)}, {"location": "Munich, Germany"},
+])
+def test_daily_authenticated_conflict_blocks_prior_creation(changes):
+    with closing(sqlite3.connect(":memory:")) as connection:
+        inbox = AlertInbox(connection)
+        inbox.initialize()
+        inbox.ingest(linkedin())
+        inbox.ingest(daily(**changes))
+        inbox.ingest(linkedin())
+        assert not rows(inbox)
+        assert connection.execute("SELECT count(*) FROM alert_blocks").fetchone()[0] == 1
+
+
+def test_daily_untrusted_stale_and_malicious_link_do_not_block():
+    with closing(sqlite3.connect(":memory:")) as connection:
+        inbox = AlertInbox(connection)
+        inbox.initialize()
+        inbox.ingest(linkedin())
+        for changes in ({"auth": None}, {"received": NOW-timedelta(days=5)},
+                        {"url": "https://example.test/jobs/view/1234567890"}):
+            inbox.ingest(daily(**changes))
+        assert len(rows(inbox)) == 1
+        assert connection.execute("SELECT count(*) FROM alert_blocks").fetchone()[0] == 0
+
+
+def test_daily_observed_curly_quote_delimiters():
+    body = ("Hi Example,\nExample Lab is hiring for a Student engineer role. "
+            "This is based on your alert for \u201cSynthetic search\u201d.\n"
+            "Student engineer\nExample Lab\nJerusalem District, Israel\n"
+            "View job: " + "https://www.linkedin.com/" + "comm/jobs/view/" + "1234567891" +
+            "/?example=test\n" + "-" * 30 + "\nSee all jobs on LinkedIn: ignored")
+    result = intake_linkedin_daily_batch(body, authenticated_provider="linkedin.com",
+                                        received_at=NOW, now=NOW)
+    hint, = result.hints
+    assert hint.claimed_location == "Jerusalem District, Israel"
+    assert hint.classification == "unclassified"

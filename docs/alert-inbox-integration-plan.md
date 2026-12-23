@@ -10,7 +10,8 @@ an independently computed preview. It never returns profile or raw email content
 
 1. Verify the user's official subscription, actual daily job-bearing format,
    authenticated sender provenance and stable canonical posting IDs. LinkedIn
-   creation alerts are the only observed LinkedIn format supported today.
+   creation and the observed one-card daily text format are supported today;
+   other daily variations and HTML are not assumed.
    Employer mail templates must be validated independently; 53 subscriptions
    do not establish 53 parsers. No browser scraping or access bypass.
 2. Build a trusted adapter with explicitly approved mailbox scope/identity;
