@@ -41,3 +41,39 @@ an independently computed preview. It never returns profile or raw email content
    views with no edits to existing job state.
 
 The isolated code does not implement or enable steps 1–6 on a live system.
+
+
+## Explicit adapter handoff (code-only, not scheduled)
+
+A trusted future mailbox adapter can send one UTF-8 JSON envelope to the CLI
+via stdin (preferred; no file persistence) or an explicitly named input file.
+The command is dry-run by default:
+
+    python -m src.notifications.alert_import_cli < synthetic-envelope.json
+
+For an explicitly approved isolated directory and fresh dedicated store:
+
+    python -m src.notifications.alert_import_cli --input synthetic-envelope.json --write --store C:/isolated/alert-data/inbox.alerts.sqlite3
+
+Envelope fields are exactly version (integer 1), provider ("linkedin.com"),
+format ("creation_text" or "daily_text"), received_at (ISO-8601 with timezone),
+authentication (exact fields dkim_domain, dkim, spf, dmarc) and text (plain text).
+The trusted adapter verifies DKIM domain linkedin.com and DKIM/SPF/DMARC pass
+before constructing the envelope. The CLI checks the contract but cannot
+authenticate an arbitrary string or mailbox itself. Do not feed untrusted
+user-supplied headers or place credentials in the envelope.
+
+Only parser counts are printed, never raw text, URLs, names or search terms.
+A successful no-op reports store_touched false; a rejected write attempt reports
+null because no successful commit was verified. Only --write plus an explicit
+absolute path ending .alerts.sqlite3 can write. The path must be in an existing
+approved owner-only directory. The command refuses existing databases without
+the dedicated application marker and exact inbox schema. It never creates or
+writes job_postings. No automatic import, mail connection or dashboard changes.
+
+The separate future promotion bridge reads AlertInbox.dashboard_rows, recomputes
+eligibility from independent verified employer evidence, and is not permitted to
+promote an incomplete hint or an unmatched LinkedIn ID. Actual mailbox trigger,
+approved path/ACL/backup/retention, provider-specific daily validation beyond the
+two observed LinkedIn formats, physical service checks and any integration or UI
+activation still require separate owner approval.
