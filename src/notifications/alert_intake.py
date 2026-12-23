@@ -57,6 +57,15 @@ class AlertHint:
     claimed_location: str = ""
 
 
+
+@dataclass(frozen=True, slots=True)
+class AlertBatch:
+    """Normalized trusted intake result, including IDs that must stay blocked."""
+
+    hints: tuple[AlertHint, ...]
+    blocked_keys: tuple[tuple[str, ...], ...] = ()
+
+
 def _clean_text(value: object, limit: int) -> str | None:
     if not isinstance(value, str) or len(value) > limit:
         return None
@@ -106,13 +115,13 @@ def _location_evidence(location: str) -> str:
     return "unknown"
 
 
-def intake_alerts(
+def intake_alert_batch(
     items: Iterable[AlertItem],
     companies: Iterable[Company],
     *,
     now: datetime,
     max_age: timedelta = timedelta(days=3),
-) -> tuple[AlertHint, ...]:
+) -> AlertBatch:
     """Return only recent authenticated, grounded and deduplicated hints.
 
     A missing or ambiguous location is unknown; even explicit Israel is a
@@ -138,14 +147,15 @@ def intake_alerts(
             continue
         title = _clean_text(item.title, 300)
         location = _clean_text(item.location, 300)
-        if not title or location is None:
-            continue
         identity = _identity(item, config[item.company])
         if identity is None:
             continue
         requisition, url = identity
-        evidence = _location_evidence(location)
         key = (item.company, requisition)
+        if not title or location is None:
+            conflicts.add(key)
+            continue
+        evidence = _location_evidence(location)
         if evidence == "foreign":
             # Record the identity before dropping foreign evidence. Otherwise
             # an Israeli alias could survive depending on input order.
@@ -158,7 +168,15 @@ def intake_alerts(
             conflicts.add(key)
         elif previous is None or previous.received_at < hint.received_at:
             accepted[key] = hint
-    return tuple(hint for key, hint in accepted.items() if key not in conflicts)
+    return AlertBatch(
+        tuple(hint for key, hint in accepted.items() if key not in conflicts),
+        tuple(sorted(("workday", company, requisition) for company, requisition in conflicts)),
+    )
+
+
+def intake_alerts(items, companies, *, now, max_age=timedelta(days=3)):
+    """Compatibility view for callers that do not persist rejection evidence."""
+    return intake_alert_batch(items, companies, now=now, max_age=max_age).hints
 
 
 _LINKEDIN_PATH = re.compile(r"/(?:comm/)?jobs/view/([0-9]{10})/?")
@@ -182,14 +200,14 @@ def _linkedin_identity(url: str) -> tuple[str, str] | None:
         return None
 
 
-def intake_linkedin_creation_text(
+def intake_linkedin_creation_batch(
     body: str,
     *,
     authenticated_provider: str | None,
     received_at: datetime,
     now: datetime,
     max_age: timedelta = timedelta(days=3),
-) -> tuple[AlertHint, ...]:
+) -> AlertBatch:
     """Parse only observed creation-alert plain-text cards, not raw mail/HTML.
 
     Authentication must be established independently by a future trusted
@@ -202,12 +220,12 @@ def intake_linkedin_creation_text(
             or len(body) > 100_000 or not isinstance(received_at, datetime)
             or received_at.utcoffset() is None
             or not now - max_age <= received_at <= now):
-        return ()
+        return AlertBatch(())
     normalized = body.replace("\r\n", "\n")
     if "\r" in normalized:
-        return ()
+        return AlertBatch(())
     if not normalized.startswith("Your job alert has been created:"):
-        return ()
+        return AlertBatch(())
     accepted: dict[str, tuple[AlertHint, str]] = {}
     conflicts: set[str] = set()
     for block in _LINKEDIN_SEPARATOR.split(normalized):
@@ -254,4 +272,16 @@ def intake_linkedin_creation_text(
             conflicts.add(requisition)
         else:
             accepted[requisition] = candidate
-    return tuple(hint for key, (hint, _) in accepted.items() if key not in conflicts)
+    return AlertBatch(
+        tuple(hint for key, (hint, _) in accepted.items() if key not in conflicts),
+        tuple(sorted(("linkedin", key) for key in conflicts)),
+    )
+
+
+def intake_linkedin_creation_text(body, *, authenticated_provider, received_at, now,
+                                  max_age=timedelta(days=3)):
+    """Compatibility view for callers that do not persist rejection evidence."""
+    return intake_linkedin_creation_batch(
+        body, authenticated_provider=authenticated_provider, received_at=received_at,
+        now=now, max_age=max_age,
+    ).hints
