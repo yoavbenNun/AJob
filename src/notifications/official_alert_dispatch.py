@@ -9,6 +9,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from src.config_loader import load_companies
 from src.job_content import clean_job_text, description_problem
 from src.matching.stage_a_decisions import enabled as stage_a_enabled
+from src.notifications.official_alert_routes import resolve_held_target
 from src.notifications.verified_alert_promotion import VerifiedEmployerPosting, promote_verified_alert
 from src.resume.safe_profile import load_safe_profile_json
 from src.scrapers.careers_scraper import extract_requirements
@@ -84,6 +85,9 @@ def fetch_official(company, public, api, *, opener=None):
 
 
 def run(url, *, write=False, companies=None, repository_factory=PostgresJobRepository, fetch=fetch_official):
+    # Permission-held providers are rejected before flags, profile, DB or network.
+    if resolve_held_target(url) is not None:
+        return {"result": "permission_held"}
     company, public, api = resolve_target(url, companies if companies is not None else load_companies("config/companies.yaml"))
     if not write:
         return {"result": "valid_url_only"}

@@ -72,3 +72,39 @@ triggering any browser fallback. Outcome logs contain no posting or profile.
 The workflow does not authenticate Gmail or discover official links from
 LinkedIn IDs. An operator or separately approved trusted adapter must provide
 the exact untracked public official URL. Disable promotion to stop writes.
+
+
+## Permission-held route extension (not enabled)
+
+This draft recognizes only the following exact additional public route shapes:
+
+- Altera: altera.wd1.myworkdayjobs.com/en-US/altera/job/...
+- GE HealthCare: gehc.wd5.myworkdayjobs.com/en-US/GEHC_ExternalSite/job/...
+  and careers.gehealthcare.com/global/en/job/R-numeric-requisition/slug
+- Kaltura and ServiceNow: jobs.smartrecruiters.com/KalturaInc/ or
+  jobs.smartrecruiters.com/ServiceNow/ followed by a numeric posting identifier
+  (optional slug).
+
+All five route variants return permission_held in the one-off dispatcher BEFORE
+flags, profile, scanner database connection, cooldown or any network access.
+There is no activation setting in this draft and no changes to companies.yaml,
+regular source coverage, schedules, dashboards or the existing writer role.
+Official route authority is not permission to collect automatically.
+
+The offline held detail verifier checks Workday explicit canApply, exact
+requisition/canonical/external URL, complete qualifications, unexpired explicit
+end date when present and known Israeli locations. For branded and SmartRecruiters
+detail, it uses Add Job's existing structured text extraction only after bounding
+HTML and nodes, rejecting duplicate keys and ambiguous multiple JobPosting nodes,
+requiring exact hiring organization, requisition, canonical URL, future explicit
+validThrough and structured Israeli address. Redirects, unknown or closed
+details and missing qualifications fail closed. The scanner promotion bridge
+then applies existing Stage A exclusions; synthetic tests demonstrate one
+Relevant insert, duplicate no-op, senior/full-time exclusion and no outbox.
+
+Before implementing or invoking any held route's actual network adapter, verify
+provider-specific permission and sample response, apply the existing secure public
+HTTPS bounds with no cross-host redirect, check appropriate source cooldown and
+stop on 429; separately approve exact activation. Without that, the route stays
+held. This does not establish automated access or technical coverage for all 53
+subscribed employers.
