@@ -47,3 +47,28 @@ activation. Keep private mail, profile and credentials out of logs and Git.
    schedule it blindly when more than its bounded number of leads are active;
    older leads can otherwise starve. No real Gmail collector, verified employer
    adapter, or live execution is supplied by this PR.
+
+## Separate manual Workday URL workflow
+
+Before any controlled write, identify the approved public employer posting
+and verify the scope of the pilot. Run the workflow on main; the default
+write=false validates only the URL (no network detail fetch or DB connection).
+For a separately approved live run set write=true and enable both existing
+Stage A and verified promotion switches. The workflow uses the existing scanner
+database connection and reduced profile secrets internally. Never pass a mail
+body, resume/profile, tracked URL, account token, or credential as an input.
+
+This path accepts a single configured enabled official Workday tenant
+posting, independently validates the requisition and canonical official detail,
+extracts qualifications with the common role parser, and uses the normal
+Stage A insert-only promotion. It changes neither regular scans nor email,
+dashboard layout, grants or schemas. Supported companies are precisely the
+enabled Workday entries in config/companies.yaml, not every alert subscriber.
+A recorded Workday cooldown prevents even a detail request. A new 429 stops
+after one request and prints the bounded retry delay; do not retry before it.
+Unavailable, closed, ambiguous or incomplete detail stays staged rather than
+triggering any browser fallback. Outcome logs contain no posting or profile.
+
+The workflow does not authenticate Gmail or discover official links from
+LinkedIn IDs. An operator or separately approved trusted adapter must provide
+the exact untracked public official URL. Disable promotion to stop writes.
