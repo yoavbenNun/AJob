@@ -11,7 +11,7 @@ from src.web.app import create_app
 from src.web.mobile import MobileAccess, create_mobile_app
 
 
-def test_private_dashboards_share_reason_storage_but_not_chooser(tmp_path, monkeypatch):
+def test_private_dashboards_hide_reason_chooser_but_preserve_storage(tmp_path, monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("AJOB_STRICT_STUDENT_FEED", raising=False)
     database = tmp_path / "jobs.db"
@@ -30,7 +30,9 @@ def test_private_dashboards_share_reason_storage_but_not_chooser(tmp_path, monke
                      strict_student_default=True)
     with TestClient(app, base_url="http://127.0.0.1") as desktop:
         page = desktop.get("/?relevance=reviewed")
-        assert 'class="desktop-reason-menu"' in page.text
+        assert 'class="desktop-reason-menu"' not in page.text
+        assert 'class="triage-dismiss"' in page.text
+        assert 'Dismiss with reason' not in page.text
         assert 'class="mobile-reason-menu"' not in page.text
         assert not reasons.exists()
         csrf = page.context["csrf_token"]
@@ -64,7 +66,9 @@ def test_private_dashboards_share_reason_storage_but_not_chooser(tmp_path, monke
     headers = {"tailscale-user-login": owner, "x-forwarded-proto": "https", "Origin": origin}
     with TestClient(mobile, base_url=origin, headers=headers, client=("127.0.0.1", 51800)) as phone:
         listing = phone.get("/?view=reviewed")
-        assert 'class="mobile-reason-menu"' in listing.text
+        assert 'class="mobile-reason-menu"' not in listing.text
+        assert 'class="job-quick card-dismiss"' in listing.text
+        assert 'No reason' not in listing.text
         assert 'class="desktop-reason-menu"' not in listing.text
         token = re.search(r'data-move-token="([0-9a-f]+)"', listing.text)[1]
         view = f"/jobs/{mobile_job}/view"
@@ -109,7 +113,7 @@ def test_storage_failure_is_reported_without_changing_status_contract(tmp_path, 
 
 
 
-def test_mobile_reason_chooser_in_chromium(tmp_path, monkeypatch):
+def test_mobile_plain_dismiss_in_chromium(tmp_path, monkeypatch):
     """Render the actual iPhone template/JS with an offline synthetic transport."""
     from pathlib import Path
     from urllib.parse import urlsplit
@@ -163,10 +167,9 @@ def test_mobile_reason_chooser_in_chromium(tmp_path, monkeypatch):
 
             page.route("**/*", serve)
             page.goto(base + "/?view=reviewed")
-            page.locator(".mobile-dismiss-summary").tap()
-            option = page.get_by_role("button", name="Company", exact=True)
+            expect(page.locator(".mobile-reason-menu")).to_have_count(0)
+            option = page.get_by_role("button", name="Dismiss Software Student", exact=True)
             expect(option).to_be_visible()
-            assert option.evaluate("element => parseFloat(getComputedStyle(element).minHeight)") >= 44
             assert page.evaluate("document.documentElement.scrollWidth") <= 320
             option.tap()
             expect(page.locator(".job-move-note")).to_contain_text("Job dismissed.")

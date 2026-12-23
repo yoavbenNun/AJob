@@ -156,7 +156,6 @@
             {% endif %}
             {% if desktop_triage %}
             <button class="triage-dismiss" type="button" title="Hide this job from the dashboard" aria-label="Dismiss {{ job.title }}">Dismiss</button>
-            {% if dismissal_reasons %}<details class="desktop-reason-menu"><summary>Dismiss with reason</summary><div class="desktop-reason-options">{% for code, label in dismissal_reasons.items() %}<button class="triage-dismiss" type="button" data-reason="{{ code }}">{{ label }}</button>{% endfor %}</div></details>{% endif %}
             {% else %}
             <button class="dismiss-job" title="Dismiss hides this job; Restore returns its previous status on this computer, otherwise Reviewed." type="button" data-action="{{ 'restore' if job.status == 'ignored' else 'dismiss' }}" data-token="{{ csrf_token }}" aria-label="{{ 'Restore' if job.status == 'ignored' else 'Dismiss' }} {{ job.title }}">{{ 'Restore' if job.status == 'ignored' else 'Dismiss' }}</button>
             {% endif %}

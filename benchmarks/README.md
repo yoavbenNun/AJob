@@ -47,14 +47,7 @@ candidate snapshots before adding them and record any evidence changes.
 
 ## Local dismissal reasons
 
-The Windows card and private iPhone card use different reason menus. Each
-button performs one dismissal with one of six fixed reasons; dismissal without
-a reason remains available. The selected reason is recorded only after the
-status update succeeds. The two local dashboards share an ignored SQLite file,
-`data/dismissal_reasons.db`, alongside their existing triage data. It is created
-lazily. The store keeps a local job ID, surface, enumerated reason, and timestamp
-for each event. It stores no posting text, candidate details or free text, and
-is never read by the default offline benchmark or sent to the cloud.
+The Windows and private iPhone cards use the plain Dismiss action without a reason menu. Existing historical reason records and the optional backend contract remain intact. The local store keeps a local job ID, surface, enumerated reason, and timestamp for each historical event. It stores no posting text, candidate details or free text, and is never read by the default offline benchmark or sent to the cloud.
 
 Undo restores job status as before and does not erase the historical reason
 event. If the separate local reason write fails, the dashboard says the job
