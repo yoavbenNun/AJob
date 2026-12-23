@@ -1,0 +1,40 @@
+name: Verify and promote one official alert URL
+on:
+  workflow_dispatch:
+    inputs:
+      public_job_url:
+        description: "Exact public Workday posting URL (no query or credentials)"
+        required: true
+        type: string
+      write:
+        description: "Allow promotion after verification (default only validates URL)"
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: official-alert-promotion
+  cancel-in-progress: false
+jobs:
+  one-off:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Run bounded one-off verification
+        env:
+          AJOB_OFFICIAL_PUBLIC_URL: ${{ inputs.public_job_url }}
+          AJOB_OFFICIAL_ALERT_WRITE: ${{ inputs.write }}
+          AJOB_VERIFIED_ALERT_PROMOTION: ${{ vars.AJOB_VERIFIED_ALERT_PROMOTION }}
+          AJOB_STAGE_A_DECISIONS: ${{ vars.AJOB_STAGE_A_DECISIONS }}
+          DATABASE_URL: ${{ inputs.write && secrets.DATABASE_URL || '' }}
+          CANDIDATE_PROFILE_JSON: ${{ inputs.write && secrets.CANDIDATE_PROFILE_JSON || '' }}
+        run: python -m src.notifications.official_alert_dispatch
