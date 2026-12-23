@@ -57,6 +57,15 @@ class AlertHint:
     claimed_location: str = ""
 
 
+
+@dataclass(frozen=True, slots=True)
+class AlertBatch:
+    """Normalized trusted intake result, including IDs that must stay blocked."""
+
+    hints: tuple[AlertHint, ...]
+    blocked_keys: tuple[tuple[str, ...], ...] = ()
+
+
 def _clean_text(value: object, limit: int) -> str | None:
     if not isinstance(value, str) or len(value) > limit:
         return None
@@ -106,13 +115,13 @@ def _location_evidence(location: str) -> str:
     return "unknown"
 
 
-def intake_alerts(
+def intake_alert_batch(
     items: Iterable[AlertItem],
     companies: Iterable[Company],
     *,
     now: datetime,
     max_age: timedelta = timedelta(days=3),
-) -> tuple[AlertHint, ...]:
+) -> AlertBatch:
     """Return only recent authenticated, grounded and deduplicated hints.
 
     A missing or ambiguous location is unknown; even explicit Israel is a
@@ -138,14 +147,15 @@ def intake_alerts(
             continue
         title = _clean_text(item.title, 300)
         location = _clean_text(item.location, 300)
-        if not title or location is None:
-            continue
         identity = _identity(item, config[item.company])
         if identity is None:
             continue
         requisition, url = identity
-        evidence = _location_evidence(location)
         key = (item.company, requisition)
+        if not title or location is None:
+            conflicts.add(key)
+            continue
+        evidence = _location_evidence(location)
         if evidence == "foreign":
             # Record the identity before dropping foreign evidence. Otherwise
             # an Israeli alias could survive depending on input order.
@@ -158,7 +168,15 @@ def intake_alerts(
             conflicts.add(key)
         elif previous is None or previous.received_at < hint.received_at:
             accepted[key] = hint
-    return tuple(hint for key, hint in accepted.items() if key not in conflicts)
+    return AlertBatch(
+        tuple(hint for key, hint in accepted.items() if key not in conflicts),
+        tuple(sorted(("workday", company, requisition) for company, requisition in conflicts)),
+    )
+
+
+def intake_alerts(items, companies, *, now, max_age=timedelta(days=3)):
+    """Compatibility view for callers that do not persist rejection evidence."""
+    return intake_alert_batch(items, companies, now=now, max_age=max_age).hints
 
 
 _LINKEDIN_PATH = re.compile(r"/(?:comm/)?jobs/view/([0-9]{10})/?")
@@ -182,19 +200,19 @@ def _linkedin_identity(url: str) -> tuple[str, str] | None:
         return None
 
 
-def intake_linkedin_creation_text(
+def intake_linkedin_creation_batch(
     body: str,
     *,
     authenticated_provider: str | None,
     received_at: datetime,
     now: datetime,
     max_age: timedelta = timedelta(days=3),
-) -> tuple[AlertHint, ...]:
+) -> AlertBatch:
     """Parse only observed creation-alert plain-text cards, not raw mail/HTML.
 
     Authentication must be established independently by a future trusted
     adapter; a claim in the body or an arbitrary email header is not proof.
-    Daily alert formats and integration with any mailbox remain unverified.
+    This parser is distinct from the observed daily format below; mailbox integration remains unverified.
     """
     if now.utcoffset() is None or max_age <= timedelta(0):
         raise ValueError("A timezone-aware reference and positive age are required")
@@ -202,12 +220,12 @@ def intake_linkedin_creation_text(
             or len(body) > 100_000 or not isinstance(received_at, datetime)
             or received_at.utcoffset() is None
             or not now - max_age <= received_at <= now):
-        return ()
+        return AlertBatch(())
     normalized = body.replace("\r\n", "\n")
     if "\r" in normalized:
-        return ()
+        return AlertBatch(())
     if not normalized.startswith("Your job alert has been created:"):
-        return ()
+        return AlertBatch(())
     accepted: dict[str, tuple[AlertHint, str]] = {}
     conflicts: set[str] = set()
     for block in _LINKEDIN_SEPARATOR.split(normalized):
@@ -254,4 +272,78 @@ def intake_linkedin_creation_text(
             conflicts.add(requisition)
         else:
             accepted[requisition] = candidate
-    return tuple(hint for key, (hint, _) in accepted.items() if key not in conflicts)
+    return AlertBatch(
+        tuple(hint for key, (hint, _) in accepted.items() if key not in conflicts),
+        tuple(sorted(("linkedin", key) for key in conflicts)),
+    )
+
+
+def intake_linkedin_creation_text(body, *, authenticated_provider, received_at, now,
+                                  max_age=timedelta(days=3)):
+    """Compatibility view for callers that do not persist rejection evidence."""
+    return intake_linkedin_creation_batch(
+        body, authenticated_provider=authenticated_provider, received_at=received_at,
+        now=now, max_age=max_age,
+    ).hints
+
+
+_DAILY_TAG = re.compile(r"(?:This company is actively hiring|[0-9]{1,6} company alumni)")
+_DAILY_INTRO = re.compile(
+    r'(.{1,300}) is hiring for a (.{1,300}) role\. This is based on your alert for '
+    r'(?:\u201c[^\u201d]{1,300}\u201d|"[^"]{1,300}")\.'
+)
+
+
+def intake_linkedin_daily_batch(
+    body: str, *, authenticated_provider: str | None, received_at: datetime,
+    now: datetime, max_age: timedelta = timedelta(days=3),
+) -> AlertBatch:
+    """Parse the observed one-card daily alert text; never retain greeting/search.
+
+    Unsupported templates remain unprocessed. Only the future trusted adapter
+    can establish provider authentication, as with creation alerts.
+    """
+    if now.utcoffset() is None or max_age <= timedelta(0):
+        raise ValueError("A timezone-aware reference and positive age are required")
+    if (authenticated_provider != "linkedin.com" or not isinstance(body, str)
+            or len(body) > 100_000 or not isinstance(received_at, datetime)
+            or received_at.utcoffset() is None
+            or not now - max_age <= received_at <= now):
+        return AlertBatch(())
+    normalized = body.replace("\r\n", "\n")
+    if "\r" in normalized:
+        return AlertBatch(())
+    blocks = _LINKEDIN_SEPARATOR.split(normalized, maxsplit=1)
+    if len(blocks) != 2:
+        return AlertBatch(())
+    lines = [line.strip() for line in blocks[0].splitlines() if line.strip()]
+    if (len(lines) < 6 or not re.fullmatch(r"Hi .{1,300},", lines[0])
+            or (intro := _DAILY_INTRO.fullmatch(lines[1])) is None):
+        return AlertBatch(())
+    # Only parse the observed daily card; footer links never enter intake.
+    links = [index for index, line in enumerate(lines) if line.startswith(_LINKEDIN_LINK)]
+    if not links:
+        return AlertBatch(())
+    identities = [_linkedin_identity(lines[i][len(_LINKEDIN_LINK):].strip()) for i in links]
+    keys = {identity[0] for identity in identities if identity is not None}
+
+    def blocked() -> AlertBatch:
+        return AlertBatch((), tuple(sorted(("linkedin", key) for key in keys)))
+
+    if (len(keys) != 1 or any(identity is None for identity in identities)
+            or links != list(range(links[0], len(lines)))):
+        return blocked()
+    fields = lines[2:links[0]]
+    if len(fields) < 3 or len(fields) > 5:
+        return blocked()
+    title, company, location = (_clean_text(value, 300) for value in fields[:3])
+    intro_company, intro_title = (_clean_text(value, 300) for value in intro.groups())
+    if (not title or not company or not location or company != intro_company or title != intro_title
+            or any(_DAILY_TAG.fullmatch(tag) is None for tag in fields[3:])):
+        return blocked()
+    evidence = _location_evidence(location)
+    if evidence == "foreign":
+        return blocked()
+    requisition, url = identities[0]
+    return AlertBatch((AlertHint(company, requisition, title, url, evidence, received_at,
+                                 claimed_location=location),))
