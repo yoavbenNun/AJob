@@ -429,10 +429,12 @@ if ($activeListeners.Count -eq 1 -and (Get-AJobProcess ([int]$activeListeners[0]
     Set-Content -LiteralPath $serverPidPath -Value $activeListeners[0].OwningProcess -Encoding ASCII
 }
 
-if (-not $NoBrowser) { Start-Process $dashboardUrl }
-# Keep the mutex briefly after dispatching the URL so a near-simultaneous
-# launcher process is coalesced instead of opening another tab.
-Start-Sleep -Milliseconds 1500
+if (-not $NoBrowser) {
+    Start-Process $dashboardUrl
+    # Hold the mutex after a direct browser open. NoBrowser never opens a tab
+    # and the updater owns its own mutex until its eventual browser dispatch.
+    Start-Sleep -Milliseconds 1500
+}
 }
 finally {
     if ($lockAcquired) {

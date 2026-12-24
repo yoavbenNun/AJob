@@ -45,5 +45,17 @@ class LocalHttpsJobRepository(DataApiJobRepository):
             raise ValueError("Local HTTPS mode requires a job-only credential configuration")
         return cls(LocalJobApiClient.from_env())
 
+    def representative_job_id(self):
+        """Probe the authenticated job API without downloading the entire inbox."""
+        rows = self.client.rpc("ajob_jobs", {"p_after_id": 0, "p_limit": 1})
+        if not isinstance(rows, list) or len(rows) > 1:
+            raise RuntimeError("Invalid dashboard API probe")
+        if not rows:
+            return None
+        job = self._map_job(rows[0])
+        if job is None:
+            raise RuntimeError("Invalid dashboard API probe")
+        return job.id
+
     def list_all(self):
         return sorted(super().list_all(), key=lambda j: (j.discovered_at, j.id), reverse=True)
