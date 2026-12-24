@@ -395,6 +395,18 @@ def create_app(
                 )
             return strict_checks[job.id]
 
+        def calculate_match(job_id, job):
+            if job_id in job_matches or job_id in resume_match_failed_ids:
+                return
+            try:
+                job_matches[job_id] = (
+                    current_match(active_profile, active_resume, job) if active_resume is not None
+                    else match_resume_to_job(active_profile, job)
+                )
+            except Exception:
+                # A malformed posting cannot disable matching for every job.
+                resume_match_failed_ids.add(job_id)
+
         needed = {}
         if active_profile is not None:
             # Scores are needed only for cards in this view and the domestic
@@ -416,14 +428,7 @@ def create_app(
                 if job.id is not None and (relevance != "relevant" or can_pass_strict_feed(job))
             )
             for job_id, job in needed.items():
-                try:
-                    job_matches[job_id] = (
-                        current_match(active_profile, active_resume, job) if active_resume is not None
-                        else match_resume_to_job(active_profile, job)
-                    )
-                except Exception:
-                    # A malformed posting cannot disable matching for every job.
-                    resume_match_failed_ids.add(job_id)
+                calculate_match(job_id, job)
 
         eligible_ids = None
         if active_profile is not None or strict_student:
@@ -461,6 +466,14 @@ def create_app(
             jobs = [job for job in visible_candidates if job.id in eligible_ids]
         else:
             jobs = visible_candidates
+        # The local buckets are authoritative; a stored Stage A decision or
+        # manual status can surface a card that the legacy relevance gate did
+        # not include among the score candidates. Finish scores for actual
+        # visible cards without changing membership or scoring hidden jobs.
+        if local_parity and active_profile is not None:
+            for job in jobs:
+                if job.id is not None:
+                    calculate_match(job.id, job)
         # IDs are allocated on insertion; discovered_at is refreshed by scans.
         status_priority = {"applied": 0, "new": 1, "reviewed": 2}
         if local_parity and relevance == "all":
