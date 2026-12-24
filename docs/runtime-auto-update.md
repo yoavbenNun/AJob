@@ -37,7 +37,26 @@ the previous SHA, code path and interpreter. Startup or publication failure star
 The updater independently checks the listener's interpreter, Uvicorn command,
 published code directory and health before publication or reuse; a coalesced
 launcher exit alone is insufficient. Windows raw TCP states 0 and 2 identify
-candidate owners only, never proof of a healthy AJob server. A failed startup
+candidate owners only, never proof of a healthy AJob server.
+
+Each listener check can use a fresh native Windows IP Helper socket-table snapshot
+of both IPv4 and IPv6 (GetExtendedTcpTable with TCP_TABLE_OWNER_PID_ALL),
+including wildcard bindings, and retains exactly the positive PID/raw state
+0-or-2 candidate predicate. There is no cached ownership. A missing, malformed,
+or unsupported snapshot falls back to the previous CIM enumeration; ambiguous
+positive owners are passed through, never retried away. Only CIM's known
+no-port result may prove empty; other enumeration errors fail closed. All
+process/interpreter, creation-time, port recheck, health, home, job-detail,
+backend, freshness, and approved-update checks remain required. Native helper
+code is identical in both independently installed bootstrap scripts, with no
+new executable or runtime dependency. The Windows synthetic fixture includes
+IPv4/IPv6 wildcard and loopback listeners, distinct owners on one port,
+PID-zero/duplicate/state predicates and fallback. Actual owner parity must
+be evaluated as a time-varying observation: an empty CIM sample on the
+serving port was followed by a matching positive sample; the native path
+never treats its own empty sample as evidence that the port is free.
+
+A failed startup
 reaps only the verified processes created by that attempt before rollback.
 Never prune old releases automatically. If the launcher is interrupted before
 publication, the old pointer remains authoritative on the next launch.

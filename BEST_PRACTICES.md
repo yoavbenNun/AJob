@@ -708,3 +708,8 @@ reusable lesson appears.
   Keep fresh job status/decisions/notes reads on every dashboard request; reuse
   only immutable listing evidence and the active local resume's verified file
   revision in memory. A no-browser launcher does not need a browser-open delay.
+
+- Native TCP enumeration is positive evidence only: compare IPv4 and IPv6
+  ALL tables against CIM, preserve both state 0 and 2, deduplicate positive
+  PIDs, fall back on empty/error, and never drop ambiguous owners or weaken
+  repeated process identity and HTTP readiness checks.
