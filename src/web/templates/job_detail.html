@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="{{ url_for('static', path='desktop-status.css') }}?v=1">
   <script src="{{ url_for('static', path='desktop-status.js') }}?v=2" defer></script>
   {% endif %}
-  {% if desktop_apply_preview %}<link rel="stylesheet" href="{{ url_for('static', path='desktop-apply-preview.css') }}?v=1">{% endif %}
+  {% if desktop_apply_preview %}<link rel="stylesheet" href="{{ url_for('static', path='desktop-apply-preview.css') }}?v=2">{% endif %}
 </head>
 <body>
   <a class="skip-link" href="#job-content">Skip to job details</a>
@@ -47,7 +47,7 @@
       {% else %}<form class="status-form" method="post" action="/jobs/{{ job.id }}/status"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label>Application status{% if desktop_triage %}<input type="hidden" name="expected_status" value="{{ job.status }}"><select name="status" required>{% if not triage_stage %}<option value="" selected disabled>Choose status</option>{% endif %}{% for stage,label in triage_labels.items() %}<option value="{{ stage }}" {% if stage == triage_stage %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>{% else %}<select name="status">{% for item in statuses %}<option value="{{ item }}" {% if item == job.status %}selected{% endif %}>{{ item|status_label }}</option>{% endfor %}</select>{% endif %}</label><button type="submit">Save status</button></form>{% endif %}</div>
       {% if updated and not desktop_triage %}<p class="notice job-detail-updated" role="status">Job status updated.</p>{% endif %}
     </section>
-    {% if desktop_apply_record %}<section class="desktop-apply-record"><h2>Applied (synthetic)</h2><p>LinkedIn contact: <strong>{{ desktop_apply_record.contact }}</strong></p><p>Manual message confirmation recorded.</p><a class="text-link" download href="/jobs/{{ job.id }}/apply-preview/pdf/{{ desktop_apply_record.artifact_id }}">Download generated mock PDF</a></section>{% endif %}
+    {% if desktop_apply_record %}{% include "_desktop_apply_progress.html" %}{% endif %}
     {% if desktop_triage %}<div class="desktop-posting-sections">
   {% if job.description %}
   <section class="content-section desktop-posting-section">

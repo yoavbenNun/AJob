@@ -84,7 +84,12 @@ class DesktopApplyPreview:
                 job_url TEXT NOT NULL, expected_status TEXT NOT NULL,
                 contact TEXT NOT NULL, pdf BLOB NOT NULL, fingerprint TEXT NOT NULL,
                 created_at TEXT NOT NULL, confirmed_at TEXT,
+                contact_replied_at TEXT, referral_email_received_at TEXT,
+                CHECK(confirmed_at IS NOT NULL OR
+                    (contact_replied_at IS NULL AND referral_email_received_at IS NULL)),
                 FOREIGN KEY(job_id) REFERENCES job_postings(id))""")
+            db.execute("""CREATE UNIQUE INDEX preview_one_confirmed_application
+                ON preview_application_artifacts(job_id) WHERE confirmed_at IS NOT NULL""")
         self.job_ids = tuple(self.repository.save(JobPosting(
             title, "Example Robotics", "Tel Aviv, Israel", DEMO_URL_PREFIX + slug,
             description="Synthetic student role for isolated interface testing.",
@@ -113,6 +118,17 @@ class DesktopApplyPreview:
         return (job.id in self.job_ids and job.source == DEMO_SOURCE
                 and job.job_url.startswith(DEMO_URL_PREFIX))
 
+    @staticmethod
+    def _confirmed(db, job_id):
+        return db.execute("SELECT 1 FROM preview_application_artifacts "
+                          "WHERE job_id=? AND confirmed_at IS NOT NULL", (job_id,)).fetchone()
+
+    def can_apply(self, job):
+        if not self.supports(job) or job.status not in OPEN_STATUSES:
+            return False
+        with closing(self._connect()) as db:
+            return self._confirmed(db, job.id) is None
+
     def _job(self, db, job_id):
         row = db.execute("SELECT id, status, job_url, source FROM job_postings WHERE id=?",
                          (job_id,)).fetchone()
@@ -139,7 +155,8 @@ class DesktopApplyPreview:
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             job = self._job(db, job_id)
-            if job["status"] != expected_status or expected_status not in OPEN_STATUSES:
+            if (job["status"] != expected_status or expected_status not in OPEN_STATUSES
+                    or self._confirmed(db, job_id) is not None):
                 raise HTTPException(409, "Job changed. Refresh before applying.")
             db.execute("""INSERT INTO preview_application_artifacts
                 (artifact_id,job_id,job_url,expected_status,contact,pdf,fingerprint,created_at)
@@ -156,6 +173,7 @@ class DesktopApplyPreview:
             job = self._job(db, job_id)
             artifact = self._artifact(db, job, artifact_id)
             if (job["status"] != expected_status or expected_status not in OPEN_STATUSES
+                    or self._confirmed(db, job_id) is not None
                     or artifact["confirmed_at"] is not None or artifact["contact"] != contact
                     or artifact["expected_status"] != expected_status):
                 raise HTTPException(409, "Job, contact or artifact changed. Generate again after refreshing.")
@@ -166,15 +184,51 @@ class DesktopApplyPreview:
             db.execute("UPDATE preview_application_artifacts SET confirmed_at=? WHERE artifact_id=?",
                        (datetime.now(timezone.utc).isoformat(), artifact_id))
 
+    def record_milestone(self, job_id, artifact_id, expected_status, milestone, recorded):
+        # Each manual fact is independently attested. Stage 1 is immutable and
+        # neither a recorded referral nor a reply implies another milestone.
+        columns = {"contact_replied": "contact_replied_at",
+                   "referral_email_received": "referral_email_received_at"}
+        if milestone not in columns or recorded != "yes":
+            raise HTTPException(400, "Confirm exactly one supported milestone.")
+        column = columns[milestone]
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            job = self._job(db, job_id)
+            artifact = self._artifact(db, job, artifact_id)
+            if (expected_status != "applied" or job["status"] != "applied"
+                    or artifact["confirmed_at"] is None):
+                raise HTTPException(409, "Application changed. Refresh before recording progress.")
+            if artifact[column] is not None:
+                raise HTTPException(409, "Milestone already recorded.")
+            now = datetime.now(timezone.utc).isoformat()
+            # Only the two fixed names above can become SQL identifiers.
+            changed = db.execute(f"UPDATE preview_application_artifacts SET {column}=? "
+                                 f"WHERE artifact_id=? AND {column} IS NULL AND confirmed_at IS NOT NULL",
+                                 (now, artifact_id)).rowcount
+            if changed != 1:
+                raise HTTPException(409, "Milestone changed. Refresh before recording progress.")
+
+    @staticmethod
+    def _record(row):
+        record = dict(row)
+        record["stage"] = (3 if record["referral_email_received_at"] else
+                           2 if record["contact_replied_at"] else 1)
+        for column in ("confirmed_at", "contact_replied_at", "referral_email_received_at"):
+            value = record[column]
+            record[column + "_display"] = (datetime.fromisoformat(value).strftime("%d %b %Y, %H:%M UTC")
+                                             if value else None)
+        return record
+
     def latest(self, job):
         if not self.supports(job) or job.status != "applied":
             return None
         with closing(self._connect()) as db:
-            row = db.execute("SELECT artifact_id, contact, confirmed_at "
+            row = db.execute("SELECT artifact_id, contact, confirmed_at, contact_replied_at, referral_email_received_at "
                              "FROM preview_application_artifacts WHERE job_id=? AND job_url=? "
                              "AND confirmed_at IS NOT NULL ORDER BY confirmed_at DESC LIMIT 1",
                              (job.id, job.job_url)).fetchone()
-            return dict(row) if row else None
+            return self._record(row) if row else None
 
     def download(self, job_id, artifact_id):
         with closing(self._connect()) as db:
@@ -219,6 +273,14 @@ class DesktopApplyPreview:
             self.confirm(job_id, values["contact"], values["artifact_id"],
                          values["expected_status"], values["message_sent"])
             return JSONResponse({"status": "applied", "redirect": f"/jobs/{job_id}"})
+
+        @app.post("/jobs/{job_id}/apply-preview/milestone", include_in_schema=False)
+        async def record_milestone(request: Request, job_id: int):
+            values = await fields(request, ("artifact_id", "expected_status", "milestone",
+                                            "recorded", "csrf_token"))
+            self.record_milestone(job_id, values["artifact_id"], values["expected_status"],
+                                  values["milestone"], values["recorded"])
+            return JSONResponse({"recorded": values["milestone"]}, headers={"Cache-Control": "no-store"})
 
         @app.get("/jobs/{job_id}/apply-preview/pdf/{artifact_id}", include_in_schema=False)
         def download(job_id: int, artifact_id: str):

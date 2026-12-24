@@ -1,0 +1,26 @@
+<section class="desktop-apply-record" data-apply-progress data-job-id="{{ job.id }}" data-artifact-id="{{ desktop_apply_record.artifact_id }}" data-csrf="{{ csrf_token }}">
+  <div class="desktop-apply-record-heading">
+    <h2>Application progress</h2>
+    <span class="desktop-apply-stage" data-apply-stage="{{ desktop_apply_record.stage }}" aria-label="Application progress, Stage {{ desktop_apply_record.stage }}">Stage {{ desktop_apply_record.stage }}</span>
+  </div>
+  <p>LinkedIn contact: <strong>{{ desktop_apply_record.contact }}</strong></p>
+  <p class="desktop-apply-hint">Synthetic preview. Only check milestones you personally confirmed; nothing is sent or automatically detected.</p>
+  <fieldset class="desktop-apply-milestones">
+    <legend class="desktop-apply-visually-hidden">Manual progress milestones</legend>
+    <label class="desktop-apply-milestone">
+      <input type="checkbox" checked disabled>
+      <span><strong>1. LinkedIn message sent</strong><time datetime="{{ desktop_apply_record.confirmed_at }}">{{ desktop_apply_record.confirmed_at_display }}</time></span>
+    </label>
+    <label class="desktop-apply-milestone">
+      <input type="checkbox" data-milestone="contact_replied"{% if desktop_apply_record.contact_replied_at %} checked disabled{% endif %}>
+      <span><strong>2. Contact replied</strong>{% if desktop_apply_record.contact_replied_at %}<time datetime="{{ desktop_apply_record.contact_replied_at }}">{{ desktop_apply_record.contact_replied_at_display }}</time>{% else %}<small>Record when your contact replies.</small>{% endif %}</span>
+    </label>
+    <label class="desktop-apply-milestone">
+      <input type="checkbox" data-milestone="referral_email_received"{% if desktop_apply_record.referral_email_received_at %} checked disabled{% endif %}>
+      <span><strong>3. Official referral email received</strong>{% if desktop_apply_record.referral_email_received_at %}<time datetime="{{ desktop_apply_record.referral_email_received_at }}">{{ desktop_apply_record.referral_email_received_at_display }}</time>{% else %}<small>Record only when you receive the employer's official referral email.</small>{% endif %}</span>
+    </label>
+  </fieldset>
+  <p class="desktop-apply-progress-message" role="status" aria-live="polite"></p>
+  <a class="text-link" download href="/jobs/{{ job.id }}/apply-preview/pdf/{{ desktop_apply_record.artifact_id }}">Download PDF</a>
+  <span class="desktop-apply-hint"> (synthetic PDF)</span>
+</section>

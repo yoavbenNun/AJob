@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/static/add_job.css?v=2">
   <script src="/static/add_job.js?v=2" defer></script>
   {% endif %}
-  {% if desktop_apply_preview %}<link rel="stylesheet" href="{{ url_for('static', path='desktop-apply-preview.css') }}?v=1">{% endif %}
+  {% if desktop_apply_preview %}<link rel="stylesheet" href="{{ url_for('static', path='desktop-apply-preview.css') }}?v=2">{% endif %}
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -125,8 +125,9 @@
       <div class="job-grid" aria-label="Job results">
         {% for job in jobs %}
         {% set match = job_matches.get(job.id) %}
+        {% set preview_record = desktop_apply_preview.latest(job) if desktop_apply_preview else none %}
         <article class="job-card" data-job-id="{{ job.id }}" data-status="{{ job.status }}"{% if desktop_triage %} data-triage-csrf="{{ csrf_token }}" data-triage-stage="{{ triage_buckets.get(job.id) or '' }}"{% endif %}>
-          <div class="job-card__heading"><div class="company-label"><span class="company-mark"><img src="{{ url_for('static', path='logos/' ~ company_logos.get(job.company|lower, 'company-generic.svg')) }}" alt="" aria-hidden="true"></span><p>{{ job.company }}</p></div>{% if desktop_triage %}<span class="triage-grip" draggable="true" role="img" aria-label="Drag to move {{ job.title }}" title="Drag to move this role">&#8230;</span>{% endif %}<span class="status status--{{ job.status }}">{% if desktop_triage %}{{ triage_labels.get(triage_buckets.get(job.id), '') }}{% else %}{{ job.status|status_label }}{% endif %}</span></div>
+          <div class="job-card__heading"><div class="company-label"><span class="company-mark"><img src="{{ url_for('static', path='logos/' ~ company_logos.get(job.company|lower, 'company-generic.svg')) }}" alt="" aria-hidden="true"></span><p>{{ job.company }}</p></div>{% if desktop_triage %}<span class="triage-grip" draggable="true" role="img" aria-label="Drag to move {{ job.title }}" title="Drag to move this role">&#8230;</span>{% endif %}{% if preview_record %}<span class="desktop-apply-card-progress"><span class="desktop-apply-stage" data-apply-stage="{{ preview_record.stage }}" aria-label="Application progress, Stage {{ preview_record.stage }}">Stage {{ preview_record.stage }}</span>{% endif %}<span class="status status--{{ job.status }}">{% if desktop_triage %}{{ triage_labels.get(triage_buckets.get(job.id), '') }}{% else %}{{ job.status|status_label }}{% endif %}</span>{% if preview_record %}</span>{% endif %}</div>
           <h2><a href="/jobs/{{ job.id }}">{{ job.title }}</a></h2>
           <p class="location"><span aria-hidden="true">●</span>{{ job.location }}</p>
           {% if match %}

@@ -1,5 +1,38 @@
 (() => {
   "use strict";
+  const progress = document.querySelector("[data-apply-progress]");
+  if (progress) {
+    const pending = Array.from(progress.querySelectorAll("[data-milestone]:not(:disabled)"));
+    const notice = progress.querySelector(".desktop-apply-progress-message");
+    let saving = false;
+    pending.forEach(box => {
+      box.addEventListener("change", async () => {
+        if (saving || !box.checked) return;
+        saving = true;
+        pending.forEach(item => { item.disabled = true; });
+        notice.textContent = "Recording milestone...";
+        const fields = new URLSearchParams({artifact_id: progress.dataset.artifactId,
+          expected_status: "applied", milestone: box.dataset.milestone,
+          recorded: "yes", csrf_token: progress.dataset.csrf});
+        try {
+          const response = await fetch(`/jobs/${encodeURIComponent(progress.dataset.jobId)}/apply-preview/milestone`, {
+            method: "POST", credentials: "same-origin", headers: {Accept: "application/json"}, body: fields
+          });
+          if (!response.ok) throw new Error(response.status === 409
+            ? "Progress changed. Refresh to see the current record."
+            : "Could not record the milestone. Try again.");
+          const result = await response.json();
+          if (result.recorded !== box.dataset.milestone) throw new Error("Unexpected record response.");
+          window.location.reload();
+        } catch (error) {
+          box.checked = false;
+          pending.forEach(item => { item.disabled = false; });
+          notice.textContent = error.message;
+          saving = false;
+        }
+      });
+    });
+  }
   const dialog = document.querySelector(".desktop-apply-dialog");
   if (!dialog) return;
   const form = dialog.querySelector("form");

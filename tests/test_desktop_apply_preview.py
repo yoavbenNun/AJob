@@ -91,13 +91,122 @@ def test_preview_workflow_preserves_each_artifact_and_records_application(previe
     assert _confirm(client, job_id, fields, second["artifact_id"]).status_code == 409
     assert _confirm(client, job_id, fields, a["artifact_id"]).status_code == 409
     detail = client.get(success.json()["redirect"])
-    assert "Demo Contact" in detail.text and "Download generated mock PDF" in detail.text
+    assert "Demo Contact" in detail.text and "Download PDF" in detail.text
     assert a["download_url"] in detail.text and "data-desktop-apply-open" not in detail.text
     assert "Verification Student" in client.get("/?relevance=applied").text
     with sqlite3.connect(store.database_path) as db:
         assert db.execute("SELECT COUNT(*) FROM preview_application_artifacts").fetchone()[0] == 2
         assert db.execute("SELECT COUNT(*) FROM preview_application_artifacts WHERE confirmed_at IS NOT NULL").fetchone()[0] == 1
 
+
+def _milestone(client, job_id, fields, artifact, milestone, **extra):
+    return client.post(f"/jobs/{job_id}/apply-preview/milestone", data={
+        "artifact_id": artifact, "expected_status": "applied", "csrf_token": fields["csrf_token"],
+        "milestone": milestone, "recorded": "yes", **extra,
+    })
+
+
+def test_manual_milestones_are_independent_and_immutable(preview):
+    _, store, client = preview
+    job_id, other_id, _ = store.job_ids
+    fields = _fields(client, job_id)
+    other_fields = _fields(client, other_id)
+    artifact = _generate(client, job_id, fields).json()["artifact_id"]
+    unrelated = _generate(client, other_id, other_fields).json()["artifact_id"]
+    assert _milestone(client, job_id, fields, artifact, "contact_replied").status_code == 409
+    assert _confirm(client, job_id, fields, artifact).status_code == 200
+    assert _confirm(client, other_id, other_fields, unrelated).status_code == 200
+    before = store.latest(store.repository.get_by_id(job_id))
+    assert before["stage"] == 1 and before["confirmed_at"]
+    assert before["contact_replied_at"] is None and before["referral_email_received_at"] is None
+    cards = client.get("/?relevance=applied")
+    assert cards.status_code == 200 and cards.text.count('data-apply-stage="1"') == 2
+    assert "Demo Contact" not in cards.text and artifact not in cards.text
+    for invalid in ("message_sent", "confirmed_at", "stage1", "unknown", "contact_replied_at"):
+        assert _milestone(client, job_id, fields, artifact, invalid).status_code == 400
+    assert _milestone(client, job_id, fields, artifact, "contact_replied", recorded="no").status_code == 400
+    assert _milestone(client, job_id, fields, artifact, "contact_replied", csrf_token="bad").status_code == 403
+    assert _milestone(client, job_id, fields, artifact, "contact_replied", expected_status="reviewed").status_code == 409
+    assert _milestone(client, other_id, other_fields, artifact, "contact_replied").status_code == 404
+    assert _milestone(client, job_id, fields, unrelated, "contact_replied").status_code == 404
+    assert client.post(f"/jobs/{job_id}/apply-preview/milestone", data={
+        "artifact_id": artifact, "expected_status": "applied", "csrf_token": fields["csrf_token"],
+        "milestone": "contact_replied", "recorded": "yes", "timestamp": "2000-01-01",
+    }).status_code == 400
+    assert client.post(f"/jobs/{job_id}/apply-preview/milestone", data={
+        "artifact_id": artifact, "expected_status": "applied", "csrf_token": fields["csrf_token"],
+        "milestone": "contact_replied", "recorded": "yes",
+    }, headers={"Origin": "https://foreign.test"}).status_code == 403
+    assert store.latest(store.repository.get_by_id(job_id)) == before
+
+    # Referral can arrive without a reply: stage 3 must not silently check stage 2.
+    assert _milestone(client, job_id, fields, artifact, "referral_email_received").status_code == 200
+    referral = store.latest(store.repository.get_by_id(job_id))
+    assert referral["stage"] == 3 and referral["contact_replied_at"] is None
+    assert referral["referral_email_received_at"] and referral["confirmed_at"] == before["confirmed_at"]
+    assert _milestone(client, job_id, fields, artifact, "referral_email_received").status_code == 409
+    assert store.latest(store.repository.get_by_id(job_id)) == referral
+    assert _milestone(client, job_id, fields, artifact, "contact_replied").status_code == 200
+    final = store.latest(store.repository.get_by_id(job_id))
+    assert final["stage"] == 3 and final["contact_replied_at"]
+    assert final["confirmed_at"] == before["confirmed_at"]
+    assert final["referral_email_received_at"] == referral["referral_email_received_at"]
+    assert _milestone(client, job_id, fields, artifact, "contact_replied").status_code == 409
+    # The independent second application reaches stage 2 normally.
+    assert _milestone(client, other_id, other_fields, unrelated, "contact_replied").status_code == 200
+    result = store.latest(store.repository.get_by_id(other_id))
+    assert result["stage"] == 2 and result["referral_email_received_at"] is None
+    assert 'data-apply-stage="3"' in client.get("/?relevance=applied").text
+    assert 'data-apply-stage="2"' in client.get("/?relevance=applied").text
+    assert store.repository.get_by_id(job_id).status == "applied"
+    assert store.repository.get_by_id(other_id).status == "applied"
+
+
+def test_milestone_races_and_status_changes_do_not_rewrite_history(preview):
+    from concurrent.futures import ThreadPoolExecutor
+    from fastapi import HTTPException
+
+    _, store, client = preview
+    job_id, other_id, _ = store.job_ids
+    fields = _fields(client, job_id)
+    artifact = _generate(client, job_id, fields).json()["artifact_id"]
+    other_fields = _fields(client, other_id)
+    other_artifact = _generate(client, other_id, other_fields).json()["artifact_id"]
+    assert _confirm(client, job_id, fields, artifact).status_code == 200
+    assert _confirm(client, other_id, other_fields, other_artifact).status_code == 200
+
+    def record(job_id, artifact_id, milestone):
+        try:
+            store.record_milestone(job_id, artifact_id, "applied", milestone, "yes")
+            return 200
+        except HTTPException as error:
+            return error.status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        both = [pool.submit(record, job_id, artifact, "contact_replied") for _ in range(2)]
+        assert sorted(task.result() for task in both) == [200, 409]
+        independent = [pool.submit(record, other_id, other_artifact, milestone)
+                       for milestone in ("contact_replied", "referral_email_received")]
+        assert [task.result() for task in independent] == [200, 200]
+    both = store.latest(store.repository.get_by_id(other_id))
+    assert both["contact_replied_at"] and both["referral_email_received_at"]
+    assert both["stage"] == 3
+    snapshot = store.latest(store.repository.get_by_id(job_id))
+    # Moving out of Applied hides progress but never resets the immutable record;
+    # a later Apply requires an explicit correction policy, not another confirmation.
+    move = client.post(f"/jobs/{job_id}/status", data={
+        "csrf_token": fields["csrf_token"], "expected_status": "applied", "status": "reviewed"},
+        headers={"Accept": "application/json"})
+    assert move.status_code == 200
+    assert _milestone(client, job_id, fields, artifact, "referral_email_received").status_code == 409
+    assert _generate(client, job_id, {**fields, "expected_status": "reviewed"}).status_code == 409
+    assert "data-desktop-apply-open" not in client.get(f"/jobs/{job_id}").text
+    with sqlite3.connect(store.database_path) as db:
+        assert db.execute("SELECT confirmed_at, contact_replied_at, referral_email_received_at "
+                          "FROM preview_application_artifacts WHERE artifact_id=?", (artifact,)).fetchone() == (
+                              snapshot["confirmed_at"], snapshot["contact_replied_at"], None)
+        assert db.execute("SELECT COUNT(*) FROM preview_application_artifacts "
+                          "WHERE job_id=? AND confirmed_at IS NOT NULL", (job_id,)).fetchone() == (1,)
 
 def test_invalid_requests_do_not_generate_send_or_apply(preview):
     _, store, client = preview
@@ -165,6 +274,7 @@ def test_default_off_and_fresh_directory_requirement(tmp_path, monkeypatch):
     assert legacy.status_code == 200 and repo.get_by_id(job_id).status == "applied"
     assert client.post(f"/jobs/{job_id}/apply-preview/generate").status_code == 404
     assert client.get(f"/jobs/{job_id}/apply-preview/pdf/unknown").status_code == 404
+    assert client.post(f"/jobs/{job_id}/apply-preview/milestone").status_code == 404
 
 
 def test_browser_modal_from_dashboard_and_detail(preview):
@@ -196,17 +306,37 @@ def test_browser_modal_from_dashboard_and_detail(preview):
                 expect(dialog.locator("[data-apply-confirm]")).to_be_disabled()
                 dialog.get_by_role("textbox", name="LinkedIn contact").fill("Mock Contact")
                 dialog.get_by_role("button", name="Generate Tailored CV").click()
-                expect(dialog.get_by_role("link", name="Download mock PDF")).to_be_visible()
+                expect(dialog.get_by_role("link", name="Download PDF")).to_be_visible()
                 expect(dialog.locator("[data-apply-confirm]")).to_be_disabled()
                 with page.expect_download() as info:
-                    dialog.get_by_role("link", name="Download mock PDF").click()
+                    dialog.get_by_role("link", name="Download PDF").click()
                 assert info.value.suggested_filename.endswith(".pdf")
                 dialog.get_by_role("checkbox").check()
                 expect(dialog.locator("[data-apply-confirm]")).to_be_enabled()
                 dialog.locator("[data-apply-confirm]").click()
                 expect(page.get_by_text("Mock Contact", exact=True)).to_be_visible()
                 assert page.url == f"{origin}/jobs/{job_id}"
-                expect(page.get_by_role("link", name="Download generated mock PDF")).to_be_visible()
+                expect(page.get_by_role("link", name="Download PDF")).to_be_visible()
+                progress = page.locator("[data-apply-progress]")
+                expect(progress.locator("[data-apply-stage]")).to_have_text("Stage 1")
+                sent = progress.get_by_role("checkbox", name="1. LinkedIn message sent")
+                reply = progress.get_by_role("checkbox", name="2. Contact replied")
+                referral = progress.get_by_role("checkbox", name="3. Official referral email received")
+                expect(sent).to_be_checked()
+                expect(sent).to_be_disabled()
+                expect(reply).not_to_be_checked()
+                expect(referral).not_to_be_checked()
+                referral.check()
+                expect(progress.locator("[data-apply-stage]")).to_have_text("Stage 3")
+                expect(referral).to_be_disabled()
+                expect(reply).not_to_be_checked()
+                page.goto(origin + "/?relevance=applied")
+                expect(page.locator(f'.job-card[data-job-id="{job_id}"] [data-apply-stage]')).to_have_text("Stage 3")
+                page.goto(f"{origin}/jobs/{job_id}")
+                reply.check()
+                expect(reply).to_be_checked()
+                expect(reply).to_be_disabled()
+                expect(progress.locator("[data-apply-stage]")).to_have_text("Stage 3")
                 page.goto(f"{origin}/jobs/{second_id}")
                 page.locator("[data-desktop-apply-open]").click()
                 expect(dialog).to_be_visible()
