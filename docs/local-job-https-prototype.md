@@ -101,3 +101,31 @@ the dedicated auth identity/hook and remove the new API schema from exposed
 schemas (restore reviewed prior settings), then run the reviewed rollback SQL.
 The SQL intentionally refuses unrelated objects/cascade. Existing job values,
 notes, scanner role grants and RLS are not changed by rollback.
+
+### Managed Auth schema compatibility (existing v2 installations)
+
+Managed Supabase database administrators may have `USAGE` on the provider-owned
+`auth` schema without `GRANT OPTION`. The earlier v2 migration's grant to the
+job-only executor could therefore be silently ineffective, producing a 42501
+permission error in `auth.uid()` after successful authentication. Do not broaden
+access to the managed schema. The corrected clean-install SQL instead uses
+PostgREST's transaction-scoped, signature-verified top-level `request.jwt.claims`
+([authentication](https://docs.postgrest.org/en/v13/references/auth.html),
+[transactions](https://docs.postgrest.org/en/v13/references/transactions.html)).
+Require a JSON object, string role exactly `ajob_local_api`, and the canonical
+string `sub` exactly matching the immutable UUID in forced-RLS identity storage;
+reject malformed, missing, other-role and other-subject claims. The caller is
+NOLOGIN, has no generic SQL or setting RPC, and cannot access identity storage.
+
+For an existing v2 installation, after explicit approval and recovery rehearsal,
+execute `deployment/local-job-https-managed-claims.sql` only. It verifies the
+old guard definition and replaces that one function, preserving its owner, ACL,
+policies, identity, hook, exposed schemas and table grants; temporary migration
+owner membership is restored exactly in the same transaction. Do not rerun the
+initial schema migration. `deployment/rollback-local-job-https-managed-claims.sql`
+restores precisely the former guard (which may deliberately return the old 42501
+until the opt-in is disabled). Both refuse unexpected definitions. Test both
+clean install and upgrade in disposable PostgreSQL with the executor's `auth`
+schema `USAGE` denied, and in the pinned signed-JWT PostgREST gateway in CI.
+Managed provider gateway/Auth issuance still need genuine read-only preflight
+and security scope verification before local activation.
