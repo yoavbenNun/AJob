@@ -120,6 +120,7 @@ def test_missing_apple_detail_shared_review_and_first_verified(placeholder_store
     assert scan.save_discovery(job, slot, detail_verified=False)
     row = repo.get_by_id(job.id)
     assert stored(row) == MISSING_DETAIL
+    assert "full details could not be verified" in reason(row)
     assert not row.description and not row.requirements
     assert stored(MobileJobs(sqlite_path=str(db)).get_by_id(job.id)) == MISSING_DETAIL
     desktop = TestClient(create_app(db, notification_recipient_updater=None,
@@ -142,6 +143,7 @@ def test_missing_apple_detail_shared_review_and_first_verified(placeholder_store
     assert not scan.save_discovery(verified, slot)
     saved = repo.get_by_id(job.id)
     assert stored(saved) == ("possible", "confirm_study_evidence")
+    assert "full details could not be verified" not in reason(saved)
     assert saved.status == "applied"
     assert scan.execute("SELECT COUNT(*) AS n FROM notification_outbox").fetchone()["n"] == 1
     assert json.loads(scan.execute("SELECT snapshot FROM notification_outbox").fetchone()["snapshot"])["stage_a_reason"] == MISSING_DETAIL[1]
@@ -169,9 +171,9 @@ def test_undecided_existing_placeholder_only(placeholder_store, monkeypatch):
     assert scan.save_discovery(job, "old", detail_verified=False)
     monkeypatch.setenv("AJOB_STAGE_A_DECISIONS", "1")
     assert not scan.save_discovery(apple_listing(), "new", detail_verified=False)
-    assert repo.get_by_id(job.id).stage_a_reason == "confirm_missing_detail"
+    assert repo.get_by_id(job.id).stage_a_reason == "confirm_study_evidence"
     assert scan.execute("SELECT COUNT(*) AS n FROM notification_outbox").fetchone()["n"] == 1
-    assert json.loads(scan.execute("SELECT snapshot FROM notification_outbox").fetchone()["snapshot"])["stage_a_reason"] == "confirm_missing_detail"
+    assert json.loads(scan.execute("SELECT snapshot FROM notification_outbox").fetchone()["snapshot"])["stage_a_reason"] == "confirm_study_evidence"
     verified = apple_listing(description="Develop RTL proofs using model checking.", requirements="Must have 5 years of professional work experience.")
     assert not scan.save_discovery(verified, "new")
     assert repo.get_by_id(job.id).stage_a_classification == "excluded"

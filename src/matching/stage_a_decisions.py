@@ -13,10 +13,9 @@ from src.matching.hebrew_student_title import (
     hebrew_senior_title, hebrew_student_title_conflict, is_hebrew_computing_student_title,
 )
 
-MISSING_DETAIL = ("possible", "confirm_missing_detail")
+MISSING_DETAIL = ("possible", "confirm_study_evidence")
 
 LABELS = {
-    MISSING_DETAIL: "Official student listing; full details could not be verified. Confirm eligibility and requirements.",
     ("relevant", "verified_student"): "Student eligibility supported by the posting.",
     ("possible", "confirm_student_requirement"): "Confirm the unresolved eligibility requirement in the employer posting.",
     ("possible", "confirm_study_evidence"): "Student role with computing duties; confirm the employer’s degree or enrollment requirements.",
@@ -138,4 +137,7 @@ def stored(job):
 
 
 def reason(job):
+    if (stored(job) == MISSING_DETAIL and not job.description and not job.requirements
+            and apple_formal_student_listing(job)):
+        return "Official student listing; full details could not be verified. Confirm eligibility and requirements."
     return LABELS.get(stored(job), "")

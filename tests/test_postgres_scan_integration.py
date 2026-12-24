@@ -709,8 +709,11 @@ def test_stage_a_apple_placeholder_concurrent_first_resolution(repository, store
         location="Israel", skills=[], experience_skills=[], project_skills=[],
         education_level="B.Sc. in Software Engineering (in progress)",
     )))
-    store.execute("ALTER TABLE job_postings ADD COLUMN stage_a_classification text")
-    store.execute("ALTER TABLE job_postings ADD COLUMN stage_a_reason text")
+    from pathlib import Path
+    statement = (Path(__file__).resolve().parents[1] / "deployment/manual-stage-a-decisions.sql").read_text(encoding="utf-8")
+    # Use the same production columns and CHECK constraint in our isolated schema,
+    # not public.job_postings shared with other test cases.
+    store.connection.execute(statement.replace("public.job_postings", "job_postings"))
 
     def listing(number, verified=False):
         return JobPosting(

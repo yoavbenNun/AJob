@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from src.matching.stage_a_decisions import MISSING_DETAIL, decide, decide_unverified_listing, enabled
+from src.matching.stage_a_decisions import MISSING_DETAIL, apple_formal_student_listing, decide, decide_unverified_listing, enabled
 from src.resume.safe_profile import load_safe_profile_json
 from pathlib import Path
 import uuid
@@ -233,10 +233,11 @@ class ScanStore:
                 if prior is not None:
                     pair = (prior["stage_a_classification"], prior["stage_a_reason"])
                     placeholder = pair == (None, None) and not prior["description"] and not prior["requirements"]
-                    provisional = pair == MISSING_DETAIL
+                    provisional = (pair == MISSING_DETAIL and not prior["description"]
+                                   and not prior["requirements"] and apple_formal_student_listing(job))
                     if (placeholder or (provisional and valid)) and (valid or not detail_verified):
                         decision = self._initial_decision(job, detail_verified)
-                        if decision != (None, None) and decision != pair:
+                        if decision != (None, None) and (decision != pair or (provisional and valid)):
                             job.stage_a_classification, job.stage_a_reason = decision
                             self.execute(
                                 "UPDATE job_postings SET stage_a_classification=?,stage_a_reason=? WHERE id=?",
