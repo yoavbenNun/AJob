@@ -8,11 +8,15 @@ from src.matching.resume_matcher import match_resume_to_job
 from src.matching.eligibility import credible_student_listing_only, has_verified_part_time_hours
 from src.matching.eligibility import STUDENT_EXCLUSION, _FULL_TIME_OR_NO_PART_TIME, requires_prior_work_experience
 from src.job_content import clean_job_text, description_problem
+from src.scrapers.apple import job_id as apple_job_id
 from src.matching.hebrew_student_title import (
     hebrew_senior_title, hebrew_student_title_conflict, is_hebrew_computing_student_title,
 )
 
+MISSING_DETAIL = ("possible", "confirm_missing_detail")
+
 LABELS = {
+    MISSING_DETAIL: "Official student listing; full details could not be verified. Confirm eligibility and requirements.",
     ("relevant", "verified_student"): "Student eligibility supported by the posting.",
     ("possible", "confirm_student_requirement"): "Confirm the unresolved eligibility requirement in the employer posting.",
     ("possible", "confirm_study_evidence"): "Student role with computing duties; confirm the employer’s degree or enrollment requirements.",
@@ -27,6 +31,21 @@ LABELS = {
 
 def enabled():
     return os.getenv("AJOB_STAGE_A_DECISIONS") == "1"
+
+
+def apple_formal_student_listing(job):
+    """Only exact computing-domain student titles from Apple's official Israel feed."""
+    return (
+        job.company.casefold() == "apple"
+        and job.source == "https://jobs.apple.com/en-il/search?location=israel-ISR"
+        and apple_job_id(job.job_url) is not None
+        and re.fullmatch(r"formal verification student", job.title.strip(), re.I) is not None
+        and classify_job_location(resolve_job_destination(job.location, "")).eligible
+    )
+
+
+def decide_unverified_listing(job):
+    return MISSING_DETAIL if apple_formal_student_listing(job) else (None, None)
 
 
 def decide(job, profile):
@@ -66,6 +85,17 @@ def decide(job, profile):
     explicit = reviewable_student_feed_candidate(job) or detailed_enrollment
     credible_title_and_duties = credible_student_role_without_verified_requirements(job)
     listing_only = credible_student_listing_only(job)
+    formal_student = (
+        apple_formal_student_listing(job)
+        and not description_problem(job.description, job.requirements)
+        and re.search(r"\b(?:model checking|rtl|verilog)\b", clean_job_text(job.description), re.I)
+        and not re.search(STUDENT_EXCLUSION + r"|\b(?:graduates only|graduated applicants only)\b", qualifications)
+    )
+    if formal_student and not explicit:
+        match = match_resume_to_job(profile, job)
+        if match.eligibility_status == "ineligible":
+            return "excluded", "candidate_ineligible"
+        return "possible", "confirm_study_evidence"
     if not (explicit or credible_title_and_duties or listing_only or hebrew_title):
         return "excluded", "not_reviewable_student"
     match = match_resume_to_job(profile, job)

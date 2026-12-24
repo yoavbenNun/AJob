@@ -1,6 +1,8 @@
 """Wall-clock bounded source workers; only the parent writes to the database."""
 
 from dataclasses import dataclass, field
+from src.matching.stage_a_decisions import apple_formal_student_listing, enabled as stage_a_enabled
+
 import json
 import multiprocessing
 import math
@@ -283,7 +285,13 @@ def scan_with_budgets(companies, store, run_id, slot, *, source_seconds=300,
                                 apple_urls.setdefault(apple_identity, job.job_url)
                             summary.jobs_saved += 1
                         elif job.job_url in known:
-                            store.reject_known(job.job_url)
+                            # Legacy strict rejection must not hide an official Apple
+                            # student row whose details were previously unavailable.
+                            if stage_a_enabled() and detail_verified and apple_formal_student_listing(job) and not description_problem(job.description, job.requirements):
+                                job.is_relevant = False
+                                store.save_discovery(job, slot)
+                            else:
+                                store.reject_known(job.job_url)
                         else:
                             metrics["no_op_updates_avoided"] += 1
                         metrics["db_seconds"] += time.monotonic() - db_started

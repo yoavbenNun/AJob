@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from src.matching.stage_a_decisions import decide, enabled
+from src.matching.stage_a_decisions import MISSING_DETAIL, decide, decide_unverified_listing, enabled
 from src.resume.safe_profile import load_safe_profile_json
 from pathlib import Path
 import uuid
@@ -159,6 +159,28 @@ class ScanStore:
         return tuple(int(row["id"]) for row in candidates
                      if earnix_comeet_position(row["company"], row["job_url"]) == position)
 
+    @staticmethod
+    def _initial_decision(job, detail_verified):
+        if not enabled():
+            return (None, None)
+        encoded = os.getenv("CANDIDATE_PROFILE_JSON", "").strip()
+        if not encoded:
+            return (None, None)
+        if not detail_verified:
+            return decide_unverified_listing(job)
+        if description_problem(job.description, job.requirements):
+            return (None, None)
+        return decide(job, load_safe_profile_json(encoded).to_resume_profile())
+
+    @staticmethod
+    def _snapshot(job):
+        payload = asdict(job)
+        if not enabled():
+            payload.pop("stage_a_classification")
+            payload.pop("stage_a_reason")
+        payload["discovered_at"] = job.discovered_at.isoformat()
+        return json.dumps(payload)
+
     def save_discovery(self, job, slot, *, detail_verified=True):
         job.job_url = canonical_url(job.job_url)
         if not job.job_url or job.discovered_at is None:
@@ -182,22 +204,23 @@ class ScanStore:
                 VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(job_url) DO NOTHING RETURNING id""", values).fetchone()
             if inserted:
                 job.id = int(inserted["id"])
-                if enabled() and detail_verified:
-                    encoded = os.getenv("CANDIDATE_PROFILE_JSON", "").strip()
-                    if encoded:
-                        profile = load_safe_profile_json(encoded).to_resume_profile()
-                        job.stage_a_classification, job.stage_a_reason = decide(job, profile)
+                if enabled():
+                    job.stage_a_classification, job.stage_a_reason = self._initial_decision(job, detail_verified)
+                    if job.stage_a_classification is not None:
                         self.execute(
                             "UPDATE job_postings SET stage_a_classification=?,stage_a_reason=? WHERE id=?",
                             (job.stage_a_classification, job.stage_a_reason, job.id),
                         )
-                payload = asdict(job)
-                if not enabled():
-                    payload.pop("stage_a_classification")
-                    payload.pop("stage_a_reason")
-                payload["discovered_at"] = job.discovered_at.isoformat()
-                self.execute("INSERT INTO notification_outbox(job_id,origin_slot,snapshot) VALUES (?,?,?)", (job.id, slot, json.dumps(payload)))
+                self.execute("INSERT INTO notification_outbox(job_id,origin_slot,snapshot) VALUES (?,?,?)",
+                             (job.id, slot, self._snapshot(job)))
             else:
+                prior = None
+                if enabled():
+                    prior = self.execute(
+                        "SELECT id,status,description,requirements,stage_a_classification,stage_a_reason "
+                        "FROM job_postings WHERE job_url=?" + (" FOR UPDATE" if self.postgres else ""),
+                        (job.job_url,),
+                    ).fetchone()
                 valid = detail_verified and description_problem(job.description, job.requirements) is None
                 self.execute("""UPDATE job_postings SET title=?,company=?,location=CASE WHEN ? THEN ? ELSE location END,
                     description=CASE WHEN ? THEN ? ELSE description END,
@@ -207,6 +230,26 @@ class ScanStore:
                                   detail_verified and description_problem(job.description) is None, job.description,
                                   valid, job.requirements) + values[6:8] + (detail_verified, values[8], job.job_url))
                 job.id = int(self.execute("SELECT id FROM job_postings WHERE job_url=?", (job.job_url,)).fetchone()["id"])
+                if prior is not None:
+                    pair = (prior["stage_a_classification"], prior["stage_a_reason"])
+                    placeholder = pair == (None, None) and not prior["description"] and not prior["requirements"]
+                    provisional = pair == MISSING_DETAIL
+                    if (placeholder or (provisional and valid)) and (valid or not detail_verified):
+                        decision = self._initial_decision(job, detail_verified)
+                        if decision != (None, None) and decision != pair:
+                            job.stage_a_classification, job.stage_a_reason = decision
+                            self.execute(
+                                "UPDATE job_postings SET stage_a_classification=?,stage_a_reason=? WHERE id=?",
+                                (*decision, job.id),
+                            )
+                            # Never rewrite claimed or frozen batches or enqueue duplicates.
+                            job.status = prior["status"]
+                            self.execute(
+                                "UPDATE notification_outbox SET snapshot=? WHERE job_id=? AND batch_slot IS NULL",
+                                (self._snapshot(job), job.id),
+                            )
+                    else:
+                        job.stage_a_classification, job.stage_a_reason = pair
         return bool(inserted)
 
     def reject_known(self, url):
