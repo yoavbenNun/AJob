@@ -2,6 +2,7 @@
   let dragged = null, hovered = null, pending = false, undoAction = null;
   const grips = [...document.querySelectorAll('.triage-grip[draggable=true]')];
   const targets = [...document.querySelectorAll('[data-triage-target]')];
+  const dropTargets = targets.filter(node => !node.hasAttribute('data-triage-drop-disabled'));
   const feedback = document.querySelector('.triage-feedback');
   const undo = feedback.querySelector('.triage-undo');
   const close = feedback.querySelector('.triage-close');
@@ -104,11 +105,11 @@
       event.dataTransfer.setDragImage(chip, 14, 18);
       requestAnimationFrame(() => chip.remove());
       card.classList.add('triage-dragging');
-      targets.forEach(node => node.classList.add('triage-target'));
+      dropTargets.forEach(node => node.classList.add('triage-target'));
     });
     grip.addEventListener('dragend', reset);
   });
-  targets.forEach(node => {
+  dropTargets.forEach(node => {
     node.addEventListener('dragover', event => {
       if (!dragged || pending) return;
       event.preventDefault();

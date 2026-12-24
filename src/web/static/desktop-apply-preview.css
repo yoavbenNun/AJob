@@ -1,0 +1,25 @@
+/* Isolated desktop prototype only: use the existing card palette and spacing. */
+.desktop-apply-open { min-height: 36px; padding: .55rem 1.1rem; }
+.job-card > .desktop-apply-open { align-self: flex-start; margin: .55rem 0 .1rem; }
+.desktop-apply-dialog { width: min(440px, calc(100% - 32px)); margin: auto;
+  padding: 0; background: #fff; border: 1px solid #c4d8e6; color: #19354c;
+  border-radius: 16px; box-shadow: 0 24px 70px #112e4c47; }
+.desktop-apply-dialog::backdrop { background: #102d4770; }
+.desktop-apply-form { display: grid; gap: .9rem; padding: 1.35rem; }
+.desktop-apply-form > header { display: grid; gap: .2rem; }
+.desktop-apply-form h2, .desktop-apply-form p { margin: 0; }
+.desktop-apply-job { color: #547087; }
+.desktop-apply-form label:not(.desktop-apply-check) { display: grid; gap: .35rem; font-weight: 600; }
+.desktop-apply-form input[name=contact] { width: 100%; box-sizing: border-box; }
+.desktop-apply-generate-row { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.desktop-apply-hint { color: #53697d; font-size: .83rem; line-height: 1.4; }
+.desktop-apply-check { display: flex; align-items: center; gap: .5rem; }
+.desktop-apply-check input { width: auto; margin: 0; }
+.desktop-apply-footer { display: flex; justify-content: flex-end; gap: .6rem; }
+.desktop-apply-dialog [hidden] { display: none !important; }
+.desktop-apply-dialog button:disabled { opacity: .5; cursor: not-allowed; }
+.desktop-apply-message:not(:empty) { color: #235f65; font-size: .85rem; }
+.desktop-apply-record { border: 1px solid #d3e3e9; background: #f4fbfa; border-radius: 12px;
+  margin: 0 0 1rem; padding: .9rem; }
+.desktop-apply-record h2 { font-size: 1rem; margin: 0 0 .3rem; }
+.desktop-apply-record p { margin: 0 0 .4rem; }
