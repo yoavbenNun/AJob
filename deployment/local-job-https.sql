@@ -38,8 +38,8 @@ COMMENT ON SCHEMA ajob_local_private IS 'AJob local HTTPS v2';
 REVOKE ALL ON SCHEMA ajob_local_api,ajob_local_private FROM PUBLIC,anon,authenticated,service_role;
 GRANT USAGE ON SCHEMA ajob_local_api TO ajob_local_api;
 GRANT USAGE,CREATE ON SCHEMA ajob_local_api,ajob_local_private TO ajob_local_executor;
-GRANT USAGE ON SCHEMA public,auth TO ajob_local_executor;
-GRANT EXECUTE ON FUNCTION auth.uid() TO ajob_local_executor;
+GRANT USAGE ON SCHEMA public TO ajob_local_executor;
+-- No auth-schema grant: managed Supabase postgres cannot grant that usage.
 GRANT ajob_local_api TO authenticator WITH SET TRUE;
 GRANT ajob_local_api TO authenticator WITH INHERIT FALSE;
 DO $$ BEGIN
@@ -56,9 +56,23 @@ ALTER TABLE ajob_local_private.identity FORCE ROW LEVEL SECURITY;
 CREATE POLICY local_https_identity_read ON ajob_local_private.identity FOR SELECT TO ajob_local_executor USING(true);
 GRANT SELECT ON ajob_local_private.identity TO ajob_local_executor;
 CREATE FUNCTION ajob_local_private.allowed() RETURNS boolean
-LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
-  SELECT coalesce((nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'role')='ajob_local_api'
-    AND EXISTS(SELECT FROM ajob_local_private.identity WHERE singleton AND auth_user_id=auth.uid()),false)
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog AS $$
+DECLARE claims jsonb; BEGIN
+  -- PostgREST sets this transaction-local context only after verifying the JWT.
+  -- Use the signed top-level claims, never user metadata or raw headers. The
+  -- dedicated caller is NOLOGIN and has no generic SQL/claim-setting RPC.
+  BEGIN
+    claims:=nullif(current_setting('request.jwt.claims',true),'')::jsonb;
+  EXCEPTION WHEN invalid_text_representation THEN RETURN false;
+  END;
+  IF jsonb_typeof(claims) IS DISTINCT FROM 'object'
+    OR jsonb_typeof(claims->'role') IS DISTINCT FROM 'string'
+    OR jsonb_typeof(claims->'sub') IS DISTINCT FROM 'string'
+    OR claims->>'role' IS DISTINCT FROM 'ajob_local_api' THEN RETURN false;
+  END IF;
+  RETURN EXISTS(SELECT FROM ajob_local_private.identity
+    WHERE singleton AND auth_user_id::text=claims->>'sub');
+END
 $$;
 CREATE FUNCTION ajob_local_private.require_owner() RETURNS void
 LANGUAGE plpgsql SET search_path=pg_catalog AS $$ BEGIN
