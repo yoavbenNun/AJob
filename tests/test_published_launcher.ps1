@@ -32,6 +32,7 @@ $env:DATABASE_URL = $null
 $script:connections = @()
 $script:processes = @{}
 $script:requests = @()
+$script:healthStorage = 'sqlite'
 $script:healthName = 'AJob'
 $script:stopped = @()
 $script:retainListener = $false
@@ -64,7 +65,7 @@ function Invoke-WebRequest { param($Uri,[switch]$UseBasicParsing,$TimeoutSec)
     $script:requests += $Uri
     if ($Uri -eq $healthUrl) {
         if ($script:swapDuringHealth) { $script:connections = @(New-Connection 789 2) }
-        return [pscustomobject]@{StatusCode=200;Content=(@{name=$script:healthName;started_at='2026-01-01T00:00:00Z';job_id=7;storage='sqlite'} | ConvertTo-Json)}
+        return [pscustomobject]@{StatusCode=200;Content=(@{name=$script:healthName;started_at='2026-01-01T00:00:00Z';job_id=7;storage=$script:healthStorage} | ConvertTo-Json)}
     }
     if ($Uri -eq $script:failedHttp) { throw "synthetic failed HTTP" }
     return [pscustomobject]@{StatusCode=200;Content='synthetic page'}
@@ -82,6 +83,16 @@ foreach ($state in 0,2) {
     Assert (Test-DashboardReady) "Owned healthy raw-state-$state server must be ready"
     Assert (($script:requests -join ',') -eq "$healthUrl,$dashboardUrl,http://127.0.0.1:8001/jobs/7") 'Readiness must probe health, home and representative detail'
 }
+$httpsMode = $true
+$httpsCredentialPath = Join-Path $projectRoot 'config\local_job_https.cred'
+Assert (-not (Test-DashboardReady)) 'HTTPS opt-in must reject SQLite readiness'
+$script:healthStorage = 'postgres'
+Assert (-not (Test-DashboardReady)) 'HTTPS opt-in must reject direct SQL readiness'
+$script:healthStorage = 'https'
+Assert (Test-DashboardReady) 'A verified owned HTTPS backend is ready'
+$httpsMode = $false
+Assert (-not (Test-DashboardReady)) 'Existing default backend must reject HTTPS readiness'
+$script:healthStorage = 'sqlite'
 $script:connections = @((New-Connection 123 0),(New-Connection 123 2),(New-Connection 0 0),(New-Connection 999 11))
 Assert (@(Get-DashboardListeners).Count -eq 1) 'Deduplicate owner and ignore PID 0/TIME_WAIT'
 Assert (Test-DashboardReady) 'Extra TIME_WAIT and duplicate rows must not hide the healthy owner'
@@ -116,6 +127,7 @@ Assert ($null -eq (Get-AJobProcess 123)) 'A newer recycled parent must not estab
 $script:processes = @{123=(New-Server)}
 $script:healthName = 'Other application'
 Assert (-not (Test-DashboardReady)) 'Owned process must still serve AJob health'
+$script:healthStorage = 'sqlite'
 $script:healthName = 'AJob'
 Stop-OwnedDashboard $script:connections[0]
 Assert (($script:stopped -join ',') -eq '123') 'Only verified current owner may be stopped'
@@ -215,6 +227,21 @@ $fixtureCode = Join-Path $fixture '.local-runtime\code\src\web'
 [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'config'))
 [IO.File]::WriteAllText((Join-Path $fixtureCode 'app.py'), '# synthetic, never imported')
 [IO.File]::WriteAllText((Join-Path $fixture '.venv\Scripts\python.exe'), 'never executed')
+# Synthetic DPAPI fixture: exact key set, owner-only decryption, no launch.
+$httpsCredentialPath = Join-Path $fixture 'fake_https.cred'
+$httpsEnvNames = @("AJOB_SUPABASE_URL","AJOB_SUPABASE_PUBLISHABLE_KEY","AJOB_SUPABASE_AUTH_EMAIL",
+                   "AJOB_SUPABASE_AUTH_PASSWORD","AJOB_SUPABASE_AUTH_SUBJECT")
+$fixtureConfig = @{}
+foreach ($name in $httpsEnvNames) { $fixtureConfig[$name] = 'synthetic' }
+$fixtureSecure = ConvertTo-SecureString -String ($fixtureConfig | ConvertTo-Json -Compress) -AsPlainText -Force
+[IO.File]::WriteAllText($httpsCredentialPath,(ConvertFrom-SecureString -SecureString $fixtureSecure),[Text.Encoding]::ASCII)
+$fixtureSecure.Dispose()
+$decoded = Read-LocalHttpsCredential
+Assert ($decoded.Count -eq 5 -and $decoded.AJOB_SUPABASE_AUTH_SUBJECT -eq 'synthetic') 'Protected HTTPS config decodes exact keys'
+[IO.File]::WriteAllText($httpsCredentialPath,'not an encrypted credential',[Text.Encoding]::ASCII)
+$denied = $false
+try { $null = Read-LocalHttpsCredential } catch { $denied = $true }
+Assert $denied 'Invalid protected credential must fail closed'
 $fixtureLauncher = Join-Path $fixture 'launcher.ps1'
 $launcherText = [IO.File]::ReadAllText($source).Replace('Local\AJobDashboardLauncher', ('Local\AJobStartupTest' + [guid]::NewGuid().ToString('N')))
 [IO.File]::WriteAllText($fixtureLauncher, $launcherText)

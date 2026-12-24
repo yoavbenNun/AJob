@@ -5,7 +5,7 @@ of a direct PostgreSQL socket. The campus-network timeout observed on 24 Decembe
 is consistent with unavailable ports 5432/6543 and working 443. It does not
 justify tunneling PostgreSQL or making job tables readable by anonymous callers.
 
-This PR is **only a client-side prototype**, not a complete live remedy. It
+This PR is **an isolated code-only implementation**, not a live deployment. It
 reuses the existing frozen Data API transport's TLS verification, verified Auth
 user, strict role/UUID/issuer/audience checks, bounded response size, no redirect
 or ambient proxy, and no automatic mutation retry. It intentionally rejects the
@@ -42,7 +42,7 @@ and a disposable Postgres/Auth gateway rehearsal:
   table access and denied writes from anon and authenticated. Synthetic tests
   here cannot verify real gateway behavior. The historical
   deployment/data-api.sql is **not** the job-only migration; don't apply it merely
-  for this client. Server implementation/rehearsal and explicit owner approval
+  for this client. Use the separate manual-only deployment/local-job-https.sql and rollback-local-job-https.sql, with the existing schema and role inventory reviewed first. PostgreSQL rehearsal and explicit owner approval
   are activation gates, not steps to run now.
 
 ## Local activation after separate approval
@@ -52,11 +52,17 @@ belongs solely to the local desktop app process, with the existing transport
 configuration names AJOB_SUPABASE_URL, AJOB_SUPABASE_PUBLISHABLE_KEY,
 AJOB_SUPABASE_AUTH_EMAIL, AJOB_SUPABASE_AUTH_PASSWORD and
 AJOB_SUPABASE_AUTH_SUBJECT. Real secrets must be supplied by a protected local
-credential/launcher mechanism, never command lines, chat or Git. The existing
-launcher currently loads DATABASE_URL and checks for postgres readiness: a
-separately reviewed launcher change is still needed to select exactly one
-backend and verify HTTPS readiness. This prototype fails closed if SQL or
-known privileged credentials are present instead of silently falling back.
+credential/launcher mechanism, never command lines, chat or Git. The published launcher selects HTTPS only when the separate
+config/local_job_https.cred file exists. It decrypts current-user DPAPI JSON
+containing exactly those five key/value strings, never prints or passes them
+as arguments, temporarily removes DATABASE_URL for the child, and validates
+the HTTPS backend through /health and normal pages. SQL credential file is
+retained for rollback. Create the encrypted file only after live approval,
+using local securely entered JSON and ConvertFrom-SecureString (no key,
+Windows current-user DPAPI); make it owner/SYSTEM-only and install the
+reviewed published launcher separately. No secret provisioning here.
+Invalid config refuses to replace the current server and never silently
+falls back to SQLite or direct SQL.
 
 The desktop loopback UI and local notes, dismissal, triage and manual-job
 stores are unchanged. No transfer of resumes or notes. Scanner schedule,
@@ -71,3 +77,27 @@ return to normal SQL by removing the mode and restoring its existing local
 credential settings; do not copy or migrate jobs. To remove live access after
 approved staged deployment, revoke the dedicated identity and new role/RPC
 grants independently, without touching existing scanner/dashboard grants.
+
+### Production prerequisites before installation
+
+Read-only inspect actual grants, table column types, existing hook, project API
+exposure and owner account before approval. Never replace a pre-existing hook.
+The new schema migration deliberately aborts on name collisions or direct caller
+job-table access and starts with an empty forced-RLS identity binding. Seed one
+reviewed immutable Auth UUID as trusted migration admin in an explicitly
+approved private transaction; no UUID is embedded in source. On a managed
+project where the migration administrator lacks ownership/role-transfer rights,
+stop without broadening grants. Review the no-login hook and RLS path,
+verify actual default grants on all newly created objects, and revoke any
+unexpected additional exposure *only* with separate approval. Apply the exact
+approved job-only role/identity, hook and schema exposure in the documented
+sequence, validate real gateway with a genuine provider-issued token, then
+configure the separate DPAPI file and install reviewed launcher; no iPhone
+changes. Do not set a flag in the existing scanner environment.
+
+Rollback: remove the separate encrypted config to restore the previous SQL
+launcher mode (keep credential in protected backup if required), disconnect
+the dedicated auth identity/hook and remove the new API schema from exposed
+schemas (restore reviewed prior settings), then run the reviewed rollback SQL.
+The SQL intentionally refuses unrelated objects/cascade. Existing job values,
+notes, scanner role grants and RLS are not changed by rollback.
