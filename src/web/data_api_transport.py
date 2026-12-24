@@ -50,6 +50,10 @@ def _claims(token: str) -> dict:
 
 
 class DataApiClient:
+    _api_schema = 'ajob_api'
+    _api_role = 'ajob_cloud_api'
+    _rpc_names = RPC_NAMES
+    _preflight_version = 1
     def __init__(self, project_url: str, publishable_key: str, auth_email: str,
                  auth_password: str, expected_subject: str, *,
                  client: httpx.Client | None = None,
@@ -112,7 +116,7 @@ class DataApiClient:
         if token is not None:
             headers["Authorization"] = "Bearer " + token
         if profile:
-            headers.update({"Accept-Profile": "ajob_api", "Content-Profile": "ajob_api"})
+            headers.update({"Accept-Profile": self._api_schema, "Content-Profile": self._api_schema})
         try:
             with self._client.stream(method, self._origin + path,
                                      headers=headers, json=body,
@@ -156,7 +160,7 @@ class DataApiClient:
                 exp, iat = claims["exp"], claims["iat"]
                 if (not isinstance(user, dict) or user.get("id") != self._subject
                         or claims.get("sub") != self._subject
-                        or claims.get("role") != "ajob_cloud_api"
+                        or claims.get("role") != self._api_role
                         or claims.get("iss") != self._origin + "/auth/v1"
                         or claims.get("aud") != "authenticated"
                         or any(type(v) not in {int, float} or not math.isfinite(v) for v in (exp, iat))
@@ -168,7 +172,7 @@ class DataApiClient:
                 raise DataApiError(_ERROR) from None
 
     def rpc(self, name: str, params: Mapping | None = None):
-        if not isinstance(name, str) or name not in RPC_NAMES or (params is not None and not isinstance(params, Mapping)):
+        if not isinstance(name, str) or name not in self._rpc_names or (params is not None and not isinstance(params, Mapping)):
             raise DataApiError("Invalid cloud data API operation.")
         token = self._access_token()
         # Never retry: a timed-out write may already have committed remotely.
@@ -177,7 +181,7 @@ class DataApiClient:
 
     def preflight(self):
         result = self.rpc("ajob_preflight")
-        if (not isinstance(result, dict) or result != {"ready": True, "version": 1}
+        if (not isinstance(result, dict) or result != {"ready": True, "version": self._preflight_version}
                 or result.get("ready") is not True or type(result.get("version")) is not int):
             raise DataApiError(_ERROR)
         return result
