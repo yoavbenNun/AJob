@@ -145,10 +145,54 @@ def create_app(
     # Both screens use the same resume revision and job evidence as the key.
     match_cache = {}
     match_cache_lock = threading.Lock()
+    https_desktop = isinstance(repository, LocalHttpsJobRepository)
+    profile_cache = {}
+    profile_cache_lock = threading.Lock()
+    evidence_cache = {}
+    evidence_cache_lock = threading.Lock()
+
+    def resume_revision(resume):
+        revision = resume.stat()
+        return (str(resume), revision.st_dev, revision.st_ino, revision.st_mtime_ns,
+                revision.st_ctime_ns, revision.st_size)
+
+    def current_profile(resume):
+        if not https_desktop:
+            return parse_resume(resume)
+        # Cache only the current local profile in memory. Never reuse after
+        # the document switches, changes, disappears, or fails to parse.
+        with profile_cache_lock:
+            key = resume_revision(resume)
+            if key in profile_cache:
+                return profile_cache[key]
+            profile_cache.clear()
+            profile = parse_resume(resume)
+            if resume_revision(resume) != key:
+                raise ValueError("The active resume changed while being read.")
+            profile_cache[key] = profile
+            return profile
+
+    def current_evidence(job):
+        # Only deterministic posting-text facts are cached. Each render reads
+        # fresh jobs, status, decisions and notes from their authoritative stores.
+        if not https_desktop:
+            destination = resolve_job_destination(job.location, job.description)
+            return classify_job_location(destination), requires_prior_work_experience(job)
+        key = (job.location, job.description, job.requirements)
+        with evidence_cache_lock:
+            cached = evidence_cache.get(key)
+        if cached is not None:
+            return cached
+        destination = resolve_job_destination(job.location, job.description)
+        result = classify_job_location(destination), requires_prior_work_experience(job)
+        with evidence_cache_lock:
+            if len(evidence_cache) >= 1024:
+                evidence_cache.pop(next(iter(evidence_cache)))
+            evidence_cache[key] = result
+        return result
 
     def current_match(profile, resume, job):
-        revision = resume.stat()
-        key = (str(resume), revision.st_mtime_ns, revision.st_size, job.title,
+        key = (*resume_revision(resume), profile, job.title,
                job.company, job.location, job.job_url, job.description, job.requirements)
         with match_cache_lock:
             cached = match_cache.get(key)
@@ -194,9 +238,14 @@ def create_app(
 
     @app.get("/health", include_in_schema=False)
     def health():
-        jobs = repository.list_all()
-        job_id = next((job.id for job in jobs if job.id is not None), None)
         upstream = getattr(repository, "upstream", repository)
+        if isinstance(upstream, LocalHttpsJobRepository):
+            job_id = upstream.representative_job_id()
+            if job_id is None and manual_jobs:
+                job_id = next((job.id for job in manual_jobs._all() if job.id is not None), None)
+        else:
+            jobs = repository.list_all()
+            job_id = next((job.id for job in jobs if job.id is not None), None)
         storage = ("https" if isinstance(upstream, LocalHttpsJobRepository) else
                    "postgres" if isinstance(upstream, PostgresJobRepository) else "sqlite")
         return {
@@ -295,7 +344,7 @@ def create_app(
         if resume is None:
             return None
         try:
-            return triage_stage(job, None, None, current_match(parse_resume(resume), resume, job), True)
+            return triage_stage(job, None, None, current_match(current_profile(resume), resume, job), True)
         except (ValueError, OSError):
             return None
 
@@ -345,7 +394,7 @@ def create_app(
         resume_match_error = False
         if active_resume is not None:
             try:
-                active_profile = parse_resume(active_resume)
+                active_profile = current_profile(active_resume)
             except Exception:
                 resume_match_error = True
         elif cloud_services and strict_student:
@@ -356,9 +405,11 @@ def create_app(
 
         domestic_jobs = []
         location_review_jobs = []
+        experience_blocked = set()
         for job in all_jobs:
-            destination = resolve_job_destination(job.location, job.description)
-            location = classify_job_location(destination)
+            location, prior_experience = current_evidence(job)
+            if prior_experience:
+                experience_blocked.add(job.id)
             if location.eligible or (manual_jobs and job.source == MANUAL_JOB_SOURCE):
                 domestic_jobs.append(job)
             elif location.status == "unknown":
@@ -370,7 +421,6 @@ def create_app(
         }
         visible_pool = location_pools[location_scope]
         domestic_ids = {job.id for job in domestic_jobs}
-        experience_blocked = {job.id for job in all_jobs if requires_prior_work_experience(job)}
         candidate_pool = (visible_pool if relevance == "all" else
                           [job for job in visible_pool if job.id not in experience_blocked])
         visible_candidates = _filter_jobs(
@@ -395,6 +445,18 @@ def create_app(
                 )
             return strict_checks[job.id]
 
+        def calculate_match(job_id, job):
+            if job_id in job_matches or job_id in resume_match_failed_ids:
+                return
+            try:
+                job_matches[job_id] = (
+                    current_match(active_profile, active_resume, job) if active_resume is not None
+                    else match_resume_to_job(active_profile, job)
+                )
+            except Exception:
+                # A malformed posting cannot disable matching for every job.
+                resume_match_failed_ids.add(job_id)
+
         needed = {}
         if active_profile is not None:
             # Scores are needed only for cards in this view and the domestic
@@ -416,14 +478,7 @@ def create_app(
                 if job.id is not None and (relevance != "relevant" or can_pass_strict_feed(job))
             )
             for job_id, job in needed.items():
-                try:
-                    job_matches[job_id] = (
-                        current_match(active_profile, active_resume, job) if active_resume is not None
-                        else match_resume_to_job(active_profile, job)
-                    )
-                except Exception:
-                    # A malformed posting cannot disable matching for every job.
-                    resume_match_failed_ids.add(job_id)
+                calculate_match(job_id, job)
 
         eligible_ids = None
         if active_profile is not None or strict_student:
@@ -461,6 +516,14 @@ def create_app(
             jobs = [job for job in visible_candidates if job.id in eligible_ids]
         else:
             jobs = visible_candidates
+        # The local buckets are authoritative; a stored Stage A decision or
+        # manual status can surface a card that the legacy relevance gate did
+        # not include among the score candidates. Finish scores for actual
+        # visible cards without changing membership or scoring hidden jobs.
+        if local_parity and active_profile is not None:
+            for job in jobs:
+                if job.id is not None:
+                    calculate_match(job.id, job)
         # IDs are allocated on insertion; discovered_at is refreshed by scans.
         status_priority = {"applied": 0, "new": 1, "reviewed": 2}
         if local_parity and relevance == "all":
@@ -650,7 +713,7 @@ def create_app(
         resume = None if cloud_services else get_active_resume(allowed_resume_root)
         if resume is not None:
             try:
-                match_context['match_result'] = current_match(parse_resume(resume), resume, job)
+                match_context['match_result'] = current_match(current_profile(resume), resume, job)
             except Exception:
                 match_context['match_error'] = 'The active resume could not be analyzed. Refresh or choose a valid resume.'
         return _detail_response(request, job, updated=updated, csrf_token=request_csrf(request),
