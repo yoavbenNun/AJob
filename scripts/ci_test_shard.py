@@ -1,20 +1,25 @@
 """Deterministic, complementary CI shards; never a test skip.
 
-Both runners collect the entire suite using the same normal pytest arguments.
-All new files default to core. An absent named browser-heavy file fails closed
+All runners collect the entire suite using the same normal pytest arguments.
+All new files default to core. An absent named non-core file fails closed
 instead of silently shrinking the known test inventory.
 """
 import pytest
 
 
-# Balanced against measured #117 file timings: about 132 seconds versus 142.
+# Balanced against actual #119 hosted file timings: ~85s (+6s smoke),
+# ~93s and ~91s, with every file retained.
 BROWSER_HEAVY = frozenset({
     "tests/test_apple_detail.py",
-    "tests/test_apple_discovery.py",
-    "tests/test_google_discovery.py",
     "tests/test_independent_mobile_audit.py",
 })
-SHARDS = ("browser-heavy", "core")
+BROWSER_DISCOVERY = frozenset({
+    "tests/test_apple_discovery.py",
+    "tests/test_google_discovery.py",
+    "tests/test_mobile_workspace_browser.py",
+    "tests/test_scan_reliability.py",
+})
+SHARDS = ("browser-heavy", "browser-discovery", "core")
 
 
 def pytest_addoption(parser):
@@ -24,10 +29,17 @@ def pytest_addoption(parser):
 def partition(paths, shard):
     if shard not in SHARDS:
         raise pytest.UsageError("AJob CI shard must be explicit and valid")
-    missing = BROWSER_HEAVY.difference(paths)
+    if BROWSER_HEAVY & BROWSER_DISCOVERY:
+        raise pytest.UsageError("Overlapping named file inventories in AJob CI")
+    named = BROWSER_HEAVY | BROWSER_DISCOVERY
+    missing = named.difference(paths)
     if missing:
         raise pytest.UsageError(f"Missing expected CI test files: {', '.join(sorted(missing))}")
-    return [((path in BROWSER_HEAVY) == (shard == "browser-heavy")) for path in paths]
+    if shard == "browser-heavy":
+        return [path in BROWSER_HEAVY for path in paths]
+    if shard == "browser-discovery":
+        return [path in BROWSER_DISCOVERY for path in paths]
+    return [path not in named for path in paths]
 
 
 @pytest.hookimpl(trylast=True)

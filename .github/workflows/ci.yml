@@ -22,32 +22,40 @@ jobs:
           & ./tests/test_published_launcher.ps1
           & ./tests/test_runtime_release_pair.ps1
   # Separate jobs and explicit per-shard proofs prevent matrix aggregation
-  # from reporting success without independently confirming both selections.
+  # from reporting success without independently confirming all selections.
   test_browser_heavy:
     uses: ./.github/workflows/ci-test-shard.yml
     with:
       shard: browser-heavy
+  test_browser_discovery:
+    uses: ./.github/workflows/ci-test-shard.yml
+    with:
+      shard: browser-discovery
   test_core:
     uses: ./.github/workflows/ci-test-shard.yml
     with:
       shard: core
   # Preserve the existing required check name; skipped/cancelled/failed or
-  # missing proof for either explicit dependency fails closed.
+  # missing proof for any explicit dependency fails closed.
   test:
-    needs: [test_browser_heavy, test_core]
+    needs: [test_browser_heavy, test_browser_discovery, test_core]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Require both full-collection shards to succeed
+      - name: Require all three full-collection shards to succeed
         env:
           HEAVY_RESULT: ${{ needs.test_browser_heavy.result }}
+          DISCOVERY_RESULT: ${{ needs.test_browser_discovery.result }}
           CORE_RESULT: ${{ needs.test_core.result }}
           HEAVY_PROOF: ${{ needs.test_browser_heavy.outputs.proof }}
+          DISCOVERY_PROOF: ${{ needs.test_browser_discovery.outputs.proof }}
           CORE_PROOF: ${{ needs.test_core.outputs.proof }}
         run: |
           test "$HEAVY_RESULT" = success &&
+          test "$DISCOVERY_RESULT" = success &&
           test "$CORE_RESULT" = success &&
           test "$HEAVY_PROOF" = browser-heavy &&
+          test "$DISCOVERY_PROOF" = browser-discovery &&
           test "$CORE_PROOF" = core
   container:
     runs-on: ubuntu-latest

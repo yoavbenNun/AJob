@@ -711,8 +711,13 @@ reusable lesson appears.
 
 - To shorten CI without reducing tests, partition the complete pytest collection
   by stable file paths on independent disposable runners. The existing test
-  check must require both explicit job dependencies and distinct completion
+  check must require all explicit job dependencies and distinct completion
   proofs; matrix aggregate success alone is insufficient. New files default
   to core; missing known heavy files fail closed. Measure actual slowest-job
   wall time separately from total runner minutes and retain independent security,
   Windows launcher, container, Chromium/WebKit and PostgreSQL checks.
+- When rebalancing CI shards, use measured per-file durations rather than
+  test counts. Browser-heavy and discovery files have disproportionately long
+  real timeout and interaction fixtures; preserve those waits and test cases.
+  Require every explicit completion proof and verify the union of collected node
+  IDs with zero overlap before measuring hosted wall time again.
