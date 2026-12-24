@@ -700,3 +700,6 @@ reusable lesson appears.
   employer-provided public evidence. A slug, display/custom ID, or title is not
   sufficient. Preserve the first stored row and outbox on alias sightings, and
   never pick an arbitrary historical survivor when multiple rows already match.
+
+- Stage A review reasons are card-local content, not sibling grid items. Test
+  both the owning job ID and multi-card grid layout on the real desktop route.
