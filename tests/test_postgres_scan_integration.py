@@ -696,3 +696,67 @@ def test_concurrent_earnix_alias_discoveries_persist_once(repository):
     assert len(repository.list_all()) == 1
     with repository._connect() as connection:
         assert connection.execute("SELECT count(*) AS n FROM notification_outbox").fetchone()["n"] == 1
+
+
+def test_stage_a_apple_placeholder_concurrent_first_resolution(repository, store, monkeypatch):
+    """Real loopback Postgres; conflict insert, row lock and frozen outbox integrity."""
+    import json
+    from src.matching.stage_a_decisions import MISSING_DETAIL, stored
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("AJOB_STAGE_A_DECISIONS", "1")
+    monkeypatch.setenv("CANDIDATE_PROFILE_JSON", json.dumps(dict(
+        location="Israel", skills=[], experience_skills=[], project_skills=[],
+        education_level="B.Sc. in Software Engineering (in progress)",
+    )))
+    store.execute("ALTER TABLE job_postings ADD COLUMN stage_a_classification text")
+    store.execute("ALTER TABLE job_postings ADD COLUMN stage_a_reason text")
+
+    def listing(number, verified=False):
+        return JobPosting(
+            "Formal Verification student", "Apple", "Herzliya",
+            f"https://jobs.apple.com/en-il/details/123456789-{number}/formal-verification-student",
+            "Develop mathematical proofs using model checking to find RTL bugs." if verified else "",
+            "Excellent graduates from leading universities. Strong analytical thinking." if verified else "",
+            source="https://jobs.apple.com/en-il/search?location=israel-ISR", is_relevant=False,
+        )
+
+    first = listing(1000)
+    assert store.save_discovery(first, "old", detail_verified=False)
+    assert stored(repository.get_by_id(first.id)) == MISSING_DETAIL
+    assert len(store.prepare_batch("old")) == 1
+    frozen = store.execute("SELECT snapshot FROM notification_outbox WHERE job_id=?", (first.id,)).fetchone()["snapshot"]
+    repository.update_status(first.id, "applied")
+
+    # The second row represents a placeholder from before provisional handling:
+    # it remains unclaimed, then receives its first decision concurrently.
+    monkeypatch.setenv("AJOB_STAGE_A_DECISIONS", "0")
+    second = listing(1001)
+    assert store.save_discovery(second, "new", detail_verified=False)
+    assert stored(repository.get_by_id(second.id)) == (None, None)
+    monkeypatch.setenv("AJOB_STAGE_A_DECISIONS", "1")
+
+    barrier = Barrier(2, timeout=10)
+    def resolve_second(_):
+        writer = ScanStore(repository)
+        try:
+            recovered = listing(1001, verified=True)
+            barrier.wait()
+            return writer.save_discovery(recovered, "new"), recovered.id
+        finally:
+            writer.close()
+
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(resolve_second, range(2))) == [(False, second.id), (False, second.id)]
+    expected = ("possible", "confirm_study_evidence")
+    assert stored(repository.get_by_id(second.id)) == expected
+    row = store.execute("SELECT batch_slot,snapshot FROM notification_outbox WHERE job_id=?", (second.id,)).fetchone()
+    assert row["batch_slot"] is None
+    snapshot = json.loads(row["snapshot"])
+    assert (snapshot["stage_a_classification"], snapshot["stage_a_reason"]) == expected
+
+    assert not store.save_discovery(listing(1000, verified=True), "new")
+    reviewed = repository.get_by_id(first.id)
+    assert stored(reviewed) == expected and reviewed.status == "applied"
+    assert store.execute("SELECT snapshot FROM notification_outbox WHERE job_id=?", (first.id,)).fetchone()["snapshot"] == frozen
+    assert store.execute("SELECT count(*) AS n FROM notification_outbox").fetchone()["n"] == 2
