@@ -708,3 +708,11 @@ reusable lesson appears.
   Keep fresh job status/decisions/notes reads on every dashboard request; reuse
   only immutable listing evidence and the active local resume's verified file
   revision in memory. A no-browser launcher does not need a browser-open delay.
+
+- To shorten CI without reducing tests, partition the complete pytest collection
+  by stable file paths on independent disposable runners. The existing test
+  check must require both explicit job dependencies and distinct completion
+  proofs; matrix aggregate success alone is insufficient. New files default
+  to core; missing known heavy files fail closed. Measure actual slowest-job
+  wall time separately from total runner minutes and retain independent security,
+  Windows launcher, container, Chromium/WebKit and PostgreSQL checks.
