@@ -107,7 +107,11 @@ def create_app(
     """Create a local dashboard backed by the configured job repository."""
     if source_health_path is None and cloud_services is None:
         source_health_path = os.environ.get("AJOB_SOURCE_HEALTH_PATH")
-    repository = cloud_services.jobs if cloud_services else create_job_repository(database_path)
+    from src.web.local_https_jobs import LocalHttpsJobRepository
+    if not cloud_services and os.getenv("AJOB_LOCAL_JOB_HTTPS") == "1":
+        repository = LocalHttpsJobRepository.from_env()
+    else:
+        repository = cloud_services.jobs if cloud_services else create_job_repository(database_path)
     if isinstance(repository, PostgresJobRepository):
         repository.verify_schema()
         if cloud_services is None and source_health_postgres is None and os.environ.get(POSTGRES_OPT_IN) == "1":
@@ -192,7 +196,9 @@ def create_app(
     def health():
         jobs = repository.list_all()
         job_id = next((job.id for job in jobs if job.id is not None), None)
-        storage = "postgres" if isinstance(getattr(repository, "upstream", repository), PostgresJobRepository) else "sqlite"
+        upstream = getattr(repository, "upstream", repository)
+        storage = ("https" if isinstance(upstream, LocalHttpsJobRepository) else
+                   "postgres" if isinstance(upstream, PostgresJobRepository) else "sqlite")
         return {
             "name": "AJob",
             "status": "ok",

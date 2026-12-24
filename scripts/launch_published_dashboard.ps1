@@ -24,6 +24,10 @@ if (-not $ResumeDirectory -and (Test-Path -LiteralPath $localSettingsPath)) {
 $legacyPython = Join-Path $projectRoot ".venv\Scripts\python.exe"
 $pythonPath = $legacyPython
 $databaseCredentialPath = Join-Path $projectRoot "config\database_url.cred"
+$httpsCredentialPath = Join-Path $projectRoot "config\local_job_https.cred"
+$httpsMode = Test-Path -LiteralPath $httpsCredentialPath
+$httpsEnvNames = @("AJOB_SUPABASE_URL","AJOB_SUPABASE_PUBLISHABLE_KEY","AJOB_SUPABASE_AUTH_EMAIL",
+                   "AJOB_SUPABASE_AUTH_PASSWORD","AJOB_SUPABASE_AUTH_SUBJECT")
 $dashboardUrl = "http://127.0.0.1:8001/"
 $healthUrl = "http://127.0.0.1:8001/health"
 $serverPidPath = Join-Path $projectRoot "config\local_server.pid"
@@ -206,6 +210,35 @@ try {
         exit 1
     }
 
+function Read-LocalHttpsCredential {
+    # DPAPI current-user encrypted JSON, never emitted or passed in arguments.
+    $file = Get-Item -LiteralPath $httpsCredentialPath
+    if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -gt 65536) {
+        throw "Invalid HTTPS credential file."
+    }
+    $secure = ConvertTo-SecureString -String (Get-Content -LiteralPath $httpsCredentialPath -Raw -Encoding ASCII).Trim()
+    $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    try {
+        $values = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) | ConvertFrom-Json
+        $names = @($values.PSObject.Properties.Name)
+        if ($names.Count -ne $httpsEnvNames.Count -or @($names | Where-Object { $_ -cnotin $httpsEnvNames }).Count) {
+            throw "Invalid HTTPS credential schema."
+        }
+        $result = @{}
+        foreach ($name in $httpsEnvNames) {
+            if ($values.$name -isnot [string] -or [string]::IsNullOrWhiteSpace($values.$name)) {
+                throw "Missing HTTPS credential value."
+            }
+            $result[$name] = $values.$name
+        }
+        return $result
+    }
+    finally {
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)
+        $secure.Dispose()
+    }
+}
+
 function Test-DashboardReady($Launch = $null) {
     $phase = if ($Launch) { 'verify-selected' } else { 'verify-existing' }
     $step = 'listener-count'
@@ -249,16 +282,17 @@ function Test-DashboardReady($Launch = $null) {
             (Join-Path $appRoot "config\companies.yaml"),
             (Join-Path $appRoot "src\web\security.py")
         )
-        if (Test-Path -LiteralPath $databaseCredentialPath) {
-            $dashboardSources += $databaseCredentialPath
-        }
+        if ($httpsMode) { $dashboardSources += $httpsCredentialPath }
+        elseif (Test-Path -LiteralPath $databaseCredentialPath) { $dashboardSources += $databaseCredentialPath }
         foreach ($sourcePath in $dashboardSources) {
             if (-not $ReuseRunning -and (Test-Path -LiteralPath $sourcePath) -and (Get-Item -LiteralPath $sourcePath).LastWriteTimeUtc -gt $serverStartedAt) {
                 Write-DashboardDiagnostic $phase $step $listeners; return $false
             }
         }
         $step = "storage-backend"
-        if (($env:DATABASE_URL -or (Test-Path -LiteralPath $databaseCredentialPath)) -and $health.storage -ne "postgres") {
+        if (($httpsMode -and $health.storage -ne "https") -or
+            (-not $httpsMode -and ($health.storage -eq "https" -or
+             (($env:DATABASE_URL -or (Test-Path -LiteralPath $databaseCredentialPath)) -and $health.storage -ne "postgres")))) {
             Write-DashboardDiagnostic $phase $step $listeners; return $false
         }
         $step = "home-http"
@@ -293,6 +327,8 @@ function Test-DashboardReady($Launch = $null) {
 }
 
 if (-not (Test-DashboardReady)) {
+    # Fail before stopping a still-running dashboard if the protected config is invalid.
+    try { $httpsValues = if ($httpsMode) { Read-LocalHttpsCredential } else { $null } } catch { throw "Local HTTPS credential cannot be read." }
     $existingListeners = @(Get-DashboardListeners -WaitForFirst:($ReplacePublishedOnly -or $ReuseRunning))
     Write-DashboardDiagnostic "before-stop" "observed" $existingListeners
     if ($ReuseRunning -and $existingListeners.Count -gt 0) {
@@ -311,8 +347,18 @@ if (-not (Test-DashboardReady)) {
     }
     $previousDatabaseUrl = $env:DATABASE_URL
     $previousResumeDirectory = $env:RESUME_DIRECTORY
+    $previousHttpsFlag = $env:AJOB_LOCAL_JOB_HTTPS
+    $previousHttpsValues = @{}
+    foreach ($name in $httpsEnvNames) { $previousHttpsValues[$name] = [Environment]::GetEnvironmentVariable($name,"Process") }
     try {
-        if (Test-Path -LiteralPath $databaseCredentialPath) {
+        if ($httpsMode) {
+            $values = $httpsValues
+            $env:DATABASE_URL = $null
+            $env:AJOB_LOCAL_JOB_HTTPS = "1"
+            foreach ($name in $httpsEnvNames) { [Environment]::SetEnvironmentVariable($name,$values[$name],"Process") }
+        }
+        else { $env:AJOB_LOCAL_JOB_HTTPS = $null }
+        if (-not $httpsMode -and (Test-Path -LiteralPath $databaseCredentialPath)) {
             $secureDatabaseUrl = ConvertTo-SecureString -String (Get-Content -LiteralPath $databaseCredentialPath -Raw -Encoding ASCII).Trim()
             $databaseUrlPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureDatabaseUrl)
             try { $env:DATABASE_URL = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($databaseUrlPointer) }
@@ -345,6 +391,8 @@ if (-not (Test-DashboardReady)) {
     finally {
         $env:DATABASE_URL = $previousDatabaseUrl
         $env:RESUME_DIRECTORY = $previousResumeDirectory
+        $env:AJOB_LOCAL_JOB_HTTPS = $previousHttpsFlag
+        foreach ($name in $httpsEnvNames) { [Environment]::SetEnvironmentVariable($name,$previousHttpsValues[$name],"Process") }
     }
 
     $ready = $false

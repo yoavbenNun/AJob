@@ -31,6 +31,7 @@ def _job(row):
 
 
 class DataApiJobRepository:
+    _map_job = staticmethod(_job)
     def __init__(self, client):
         self.client = client
 
@@ -47,7 +48,7 @@ class DataApiJobRepository:
             rows = self.client.rpc('ajob_jobs', {'p_after_id': after, 'p_limit': 200})
             if not isinstance(rows, list) or len(rows) > 200:
                 raise RuntimeError('Invalid dashboard API page')
-            page = [_job(row) for row in rows]
+            page = [self._map_job(row) for row in rows]
             if any(job is None or job.id <= after for job in page):
                 raise RuntimeError('Invalid dashboard API cursor')
             ids = [job.id for job in page]
@@ -60,12 +61,12 @@ class DataApiJobRepository:
         raise RuntimeError('Dashboard API read limit exceeded')
 
     def get_by_id(self, job_id):
-        return _job(self.client.rpc('ajob_job', {'p_job_id': _identifier(job_id)}))
+        return self._map_job(self.client.rpc('ajob_job', {'p_job_id': _identifier(job_id)}))
 
     def update_status(self, job_id, status, *, expected_status=None):
         if status not in JOB_STATUSES or (expected_status is not None and expected_status not in JOB_STATUSES):
             raise ValueError('Invalid job status')
-        return _job(self.client.rpc('ajob_status', {
+        return self._map_job(self.client.rpc('ajob_status', {
             'p_job_id': _identifier(job_id), 'p_status': status,
             'p_expected_status': expected_status,
         }))
