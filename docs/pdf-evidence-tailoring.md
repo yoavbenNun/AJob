@@ -52,3 +52,25 @@ layout-compatible groups, without making or persisting a real candidate or
 approved semantic mapping. Actual output still needs owner-local semantic
 review and visual inspection before use.
 
+
+## Owner-approved variant wording groups
+
+The PDF-only renderer can also choose between up to eight total exact,
+pre-reviewed variants spanning up to four disjoint source groups of one to
+eight lines each. Each group starts with the exact original text. Alternatives
+must preserve complete facts, line count, font repertoire (ASCII alternatives),
+and original maximum width; they may change local wording or emphasize a
+confirmed skill. No model-authored free text is accepted. The owner-reviewed
+mapping contains private text and must stay in protected local storage.
+
+Use approve_pdf_variant_mapping(source,groups=tuple(PdfVariantGroup(slots,
+variants)),validator=validator,approved=True). Each PdfApprovedVariant
+has immutable lines and confirmed Topic tags. The exact original variant
+is first. Every alternative is independently built and raster/geometry tested
+locally during the one-time review. prepare_mapped_pdf_variants then builds
+a single bounded opaque ordering request whose fact IDs correspond to
+variants; build_candidate_variant_pdf chooses the highest-ranked approved
+variant in each group, validates the combined output against the original
+source and performs no save or submission. Each group may keep the original.
+The owner's semantic approval, source hash and local privacy rules still
+apply. This is a selection architecture, not an arbitrary generative editor.
