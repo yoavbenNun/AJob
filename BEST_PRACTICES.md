@@ -709,6 +709,10 @@ reusable lesson appears.
   only immutable listing evidence and the active local resume's verified file
   revision in memory. A no-browser launcher does not need a browser-open delay.
 
+- Native TCP enumeration is positive evidence only: compare IPv4 and IPv6
+  ALL tables against CIM, preserve both state 0 and 2, deduplicate positive
+  PIDs, fall back on empty/error, and never drop ambiguous owners or weaken
+  repeated process identity and HTTP readiness checks.
 - To shorten CI without reducing tests, partition the complete pytest collection
   by stable file paths on independent disposable runners. The existing test
   check must require all explicit job dependencies and distinct completion
