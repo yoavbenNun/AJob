@@ -76,8 +76,14 @@ def test_focused_browser_selection_layout_and_milestones(focused):
                 detail = page.locator("#focused-detail")
                 expect(detail.get_by_role("heading",name=store.repository.get_by_id(first).title,exact=True)).to_be_visible()
                 expect(page.locator("[data-focused-select]")).to_have_count(3)
+                original = detail.locator("a.desktop-card-original")
+                expect(original).to_have_text("Open original posting")
+                assert original.evaluate("(a) => getComputedStyle(a).textDecorationLine") == "underline"
+                assert original.evaluate("(a) => getComputedStyle(a).color") == "rgb(39, 98, 115)"
+                expect(page.locator(".stat-card--accent")).to_have_attribute("aria-current", "page")
+                expect(detail.locator("a.desktop-card-linkedin svg")).to_have_count(1)
                 for width in (1440, 1280, 1024, 600):
-                    page.set_viewport_size({"width":width,"height":900})
+                    page.set_viewport_size({"width":width,"height":800 if width == 1280 else 900})
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                     left = page.locator(".focused-inbox").bounding_box()
                     right = detail.bounding_box()
@@ -92,23 +98,29 @@ def test_focused_browser_selection_layout_and_milestones(focused):
                     target=Path(screenshot_dir)
                     target.mkdir(parents=True,exist_ok=True)
                     page.screenshot(path=str(target/"focused-desktop.png"),full_page=True)
+                    page.set_viewport_size({"width":1280,"height":800})
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                    page.screenshot(path=str(target/"focused-desktop-1280.png"),full_page=True)
+                    page.set_viewport_size({"width":1440,"height":900})
                 page.evaluate("window.demoMarker = 42")
                 row = page.locator(f'[data-focused-row][data-job-id="{second}"] [data-focused-select]')
                 row.click()
                 expect(detail.get_by_role("heading",name=store.repository.get_by_id(second).title,exact=True)).to_be_visible()
                 assert page.evaluate("window.demoMarker") == 42
                 expect(row).to_have_attribute("aria-current","true")
+                if screenshot_dir:
+                    page.screenshot(path=str(target/"focused-details.png"),full_page=True)
                 row.press("ArrowDown")
                 expect(detail.get_by_role("heading",name=store.repository.get_by_id(third).title,exact=True)).to_be_visible()
                 page.go_back()
                 expect(detail.get_by_role("heading",name=store.repository.get_by_id(second).title,exact=True)).to_be_visible()
                 assert page.evaluate("window.demoMarker") == 42
                 # In-place notes retain saved data; the direct selected URL works.
-                detail.get_by_role("button",name="▤ Notes").click()
+                detail.get_by_role("button",name=re.compile("Personal notes")).click()
                 detail.locator("textarea").fill("Synthetic note")
                 detail.get_by_role("button",name="Save",exact=True).click()
                 expect(page.locator("#focused-feedback")).to_have_text("Note saved.")
-                detail.get_by_role("button",name=re.compile("Notes")).click()
+                detail.get_by_role("button",name=re.compile("Personal notes")).click()
                 expect(detail.locator("textarea")).to_have_value("Synthetic note")
                 detail.get_by_role("button",name="Cancel",exact=True).click()
                 # Dismiss/undo updates counts and restores this row.

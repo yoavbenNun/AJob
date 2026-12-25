@@ -1,150 +1,110 @@
-/* Concept B: only the explicitly isolated desktop preview imports this sheet. */
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-.focused-page { margin: 0; background: #edf3f6; font: 15px/1.45 "Segoe UI", Arial, sans-serif; color: #153449; }
-.focused-page a { color: #155b66; text-decoration: none; }
-.focused-page button, .focused-page textarea, .focused-page input { font: inherit; }
-.focused-page button { cursor: pointer; }
-.focused-page button:disabled { cursor: default; opacity: .65; }
-.focused-page a:focus-visible, .focused-page button:focus-visible, .focused-page textarea:focus-visible, .focused-page input:focus-visible { outline: 3px solid #25878e; outline-offset: 3px; }
-.focused-skip { position: absolute; left: 16px; top: -100px; padding: 10px; background: #fff; z-index: 10; }
-.focused-skip:focus { top: 10px; }
-.focused-appbar,.focused-shell { width: min(1280px, calc(100% - 48px)); margin: 0 auto; }
-.focused-appbar { height: 76px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #d1e0e9; }
-.focused-brand { display: flex; align-items: center; gap: 12px; color: #153449 !important; }
-.focused-logo { display: grid; place-items: center; position: relative; color: #fff; background: #153d4e; width: 40px; height: 40px; border-radius: 12px; font: bold 31px Georgia, serif; box-shadow: 0 3px 9px #19394c30; }
-.focused-logo sup { position: absolute; top: 4px; right: 4px; font: 13px Arial; color: #f6e2ae; }
-.focused-brand strong { display: block; font-size: 26px; line-height: 1.08; letter-spacing: -.8px; }
-.focused-brand strong span { color: #1c7882; }
-.focused-brand small { font-size: 10px; letter-spacing: 1.3px; font-weight: 700; color: #657a93; }
-.focused-demo { display: flex; align-items:center; gap: 12px; font-size: 11px; color: #436276; }
-.focused-demo > span:first-child { border: 1px solid #d2e1eb; border-radius: 7px; padding: 7px 10px; background:#f8fbfd; text-transform:uppercase; font-size:10px; letter-spacing:1px; font-weight:700; }
-.focused-demo i, .focused-coverage i { display:inline-block; width:7px; height:7px; border-radius:50%; background:#379b8e; margin-right:5px; }
-.focused-shell { padding: 20px 0 24px; }
-.focused-hero { display:flex; align-items:center; justify-content:space-between; gap:20px; border-radius:16px; background:linear-gradient(112deg,#16344b,#195862); color:white; padding:14px 26px; min-height:104px; }
-.focused-hero h1 { font-size:30px; margin:2px 0; line-height:1.2; letter-spacing:-.9px; }
-.focused-hero h1 span { color:#f1d9a8; }
-.focused-hero p { margin: 2px 0; font-size:13px; color:#e7f3f9; }
-.focused-hero p:first-child { color:#a5e8e3; font-size:10px; font-weight:700; letter-spacing:1.4px; }
-.focused-coverage { border:1px solid #94d1ce40; padding:10px 15px; border-radius:24px; background:#ffffff11; white-space:nowrap; font-size:12px; }
-.focused-coverage i { background:#9bdbd1; }
-#focused-feedback { margin:0; font-size:13px; font-weight:600; color:#216b70; }
-#focused-feedback:not(:empty) { padding:8px 12px; margin-top:8px; background:#e3f4f0; border-radius:8px; }
-#focused-undo { margin:4px 0 0; }
-.focused-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border:1px solid #d4e1e9; background:#fdfefe; border-radius:10px; overflow:hidden; margin:14px 0 16px; }
-.focused-tabs a { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:13px; padding:14px 17px; font-weight:700; border-right:1px solid #dce7ed; color:#153449; border-bottom:3px solid transparent; }
-.focused-tabs a:last-child { border-right:0; }
-.focused-tabs a[aria-current=page] { background:#e8f4f4; border-bottom-color:#26858b; color:#205e65; }
-.focused-tabs a strong { border-radius:6px; min-width:25px; text-align:center; background:#e6eef4; color:#42657d; }
-.focused-tabs a[aria-current=page] strong { background:#cde8e7; color:#215d65; }
-.focused-tabs a.focused-drag-over { outline:3px solid #25878e; outline-offset:-3px; }
-.focused-grid { display:grid; grid-template-columns:minmax(270px,350px) minmax(0,1fr); gap:16px; align-items:start; }
-.focused-inbox,.focused-detail { background:#fff; border:1px solid #d4e1eb; border-radius:12px; box-shadow:0 3px 10px #22364d08; min-width:0; }
-.focused-inbox { overflow:hidden; min-height:610px; }
-.focused-inbox>header { display:flex; align-items:center; justify-content:space-between; padding:16px 18px 12px; gap:12px; }
-.focused-inbox h2 { font-size:17px; margin:0; letter-spacing:-.3px; }
-.focused-inbox header p { margin:3px 0 0; font-size:11px; color:#66839a; }
-.focused-page .button,.focused-page button.button { border:1px solid #1c6870; color:white; background:#1a636b; min-height:38px; padding:9px 14px; border-radius:8px; font-weight:650; font-size:13px; box-shadow:0 2px 3px #163e4a12; }
-.focused-page .button.secondary { background:#f5f9fc; border-color:#ccdeeb; color:#204d67; box-shadow:none; }
-.focused-row { position:relative; border-top:1px solid #dce8ef; border-left:3px solid transparent; }
-.focused-row.selected { background:#ecf7f6; border-left-color:#27878a; }
-.focused-row>a { display:grid; grid-template-columns:32px minmax(0,1fr) auto; align-items:start; gap:3px 9px; padding:16px 12px 14px; color:#153449; }
-.focused-row-logo,.focused-title-logo { display:grid; place-items:center; background:#edf6f8; border:1px solid #d2e4ed; border-radius:8px; font-weight:750; color:#1b6471; }
-.focused-row-logo { width:32px; height:32px; }
+/* Focused desktop preview: layout only. The installed desktop sheets provide
+   branding, typography, glass controls, buttons, chips, states and links. */
+[hidden] { display:none !important; }
+.focused-page .skip-link:not(:focus) { clip-path:inset(100%); }
+.focused-shell { padding-bottom:1.5rem; }
+.focused-shell .hero-actions--corner { align-self:end; }
+.focused-shell .focused-coverage { cursor:default; }
+.focused-shell .focused-coverage::after { display:none; }
+#focused-feedback { margin:0; font-size:.82rem; color:#205b43; font-weight:650; }
+#focused-feedback:not(:empty) { padding:.55rem .8rem; margin-bottom:.75rem; background:#eaf5ef; border:1px solid #bedccc; border-radius:var(--radius-control); }
+#focused-undo { margin-bottom:.75rem; }
+.focused-tabs.stats-grid { position:static; margin-bottom:var(--space-4); }
+.focused-tabs .stat-card.focused-drag-over { outline:3px solid var(--ui-focus); outline-offset:2px; }
+.focused-grid { display:grid; grid-template-columns:minmax(270px,350px) minmax(0,1fr); gap:var(--space-4); align-items:start; }
+.focused-inbox,.focused-detail { min-width:0; min-height:610px; background:var(--surface); border:1px solid var(--ui-border); border-radius:var(--radius-panel); box-shadow:var(--ui-shadow-raised); }
+.focused-inbox { overflow:hidden; background-image:radial-gradient(ellipse at 5% 0%,#d8f2eea8,transparent 55%),radial-gradient(ellipse at 96% 0%,#e7f2fc9c,transparent 54%); background-size:100% 22rem; background-repeat:no-repeat; }
+.focused-inbox > header { display:flex; align-items:center; justify-content:space-between; gap:.65rem; padding:1.1rem 1rem .85rem; }
+.focused-inbox h2 { margin:0; font-size:1.1rem; font-weight:700; letter-spacing:-.02em; }
+.focused-inbox header p { margin:.25rem 0 0; color:var(--muted); font-size:.75rem; }
+.focused-inbox .desktop-add-job { flex:none; }
+.focused-row { position:relative; border-top:1px solid var(--ui-border); border-left:3px solid transparent; background:#ffffffcf; }
+.focused-row.selected { border-left-color:var(--ui-focus); background:#eaf5f5; box-shadow:inset 1px 0 0 #fff; }
+.focused-row:hover { background:#f2f8fa; }
+.focused-row.selected:hover { background:#eaf5f5; }
+.focused-row > a { display:grid; grid-template-columns:36px minmax(0,1fr) auto; gap:.2rem .65rem; align-items:start; padding:.9rem 1rem .9rem .75rem; color:var(--ink); text-decoration:none; }
+.focused-row > a:focus-visible { outline-offset:-4px; }
+.focused-row-logo,.focused-title-logo { display:grid; place-items:center; font-weight:750; color:#255a67; }
+.focused-row-logo { width:36px; height:36px; }
 .focused-row-title { display:flex; flex-direction:column; min-width:0; overflow-wrap:anywhere; }
-.focused-row-title strong { font-size:13.5px; line-height:1.4; }
-.focused-row-title small,.focused-row-score small,.focused-row-location { color:#67849b; font-size:11px; }
-.focused-row-score { text-align:right; display:grid; font-size:16px; color:#24646c; }
-.focused-row-score small { font-size:9px; }
-.focused-row-location { grid-column:1 / 3; margin-top:9px; align-self:center; }
-.focused-row-badge { grid-column:3; border:1px solid #d0e2ed; background:#eaf3f7; color:#42647a; font-size:10px; font-weight:700; border-radius:16px; padding:4px 8px; margin-top:7px; max-width:112px; text-align:center; }
-.focused-row-meter { grid-column:2 / 4; height:3px; border-radius:4px; background:#dfebef; margin-top:7px; overflow:hidden; }
-.focused-row-meter span { display:block; height:100%; background:#6b9ea4; border-radius:4px; }
-.focused-grip { position:absolute; left:4px; bottom:3px; color:#819aa8; cursor:grab; font-size:16px; opacity:0; }
-.focused-row:hover .focused-grip,.focused-grip:active { opacity:1; }
-.focused-inbox footer { border-top:1px solid #dce8ef; padding:13px 18px; display:grid; gap:7px; }
-.focused-inbox footer a { font-size:12px; font-weight:650; }
-.focused-inbox footer small { color:#6c8699; font-size:11px; }
-.focused-list-empty { padding:22px 16px; color:#648092; }
-.focused-detail { padding:20px 24px 16px; min-height:610px; display:flex; flex-direction:column; }
-.focused-breadcrumb { display:flex; gap:4px; color:#6c889e; font-size:11px; margin-bottom:16px; }
-.focused-breadcrumb strong { color:#20515e; }
+.focused-row-title strong { font-size:.9rem; line-height:1.35; }
+.focused-row-title small,.focused-row-location { color:var(--muted); font-size:.72rem; }
+.focused-row-score { text-align:right; display:grid; color:#243f5b; font-variant-numeric:tabular-nums; }
+.focused-row-score strong { font-size:1.12rem; font-weight:700; }
+.focused-row-score small { color:var(--muted); font-size:.66rem; }
+.focused-row-location { grid-column:1/3; margin-top:.45rem; align-self:center; }
+.focused-row-badge.status { grid-column:3; margin-top:.35rem; justify-self:end; max-width:100%; text-align:center; white-space:normal; }
+.focused-row-meter.fit-meter { grid-column:2/4; grid-row:3; order:0; margin:.45rem 0 .1rem; }
+.focused-grip.triage-grip { position:absolute; left:9px; bottom:6px; opacity:1; width:30px; height:23px; }
+.focused-inbox footer { padding:.9rem 1rem; display:grid; gap:.4rem; border-top:1px solid var(--ui-border); background:#fffdfd; }
+.focused-inbox footer .desktop-all-discoveries { margin-inline-start:0; }
+.focused-inbox footer small { color:var(--muted); font-size:.72rem; }
+.focused-list-empty { padding:1.2rem; color:var(--muted); }
+.focused-detail { display:flex; flex-direction:column; padding:1.3rem 1.45rem 1rem; }
+.focused-breadcrumb { display:flex; gap:.32rem; color:var(--muted); font-size:.72rem; margin-bottom:1rem; }
+.focused-breadcrumb strong { color:#225f70; }
 .focused-breadcrumb span { margin-left:auto; white-space:nowrap; }
-.focused-detail-heading { display:grid; grid-template-columns:47px minmax(0,1fr) auto; gap:12px; align-items:center; padding-bottom:17px; }
-.focused-title-logo { width:47px; height:47px; font-size:24px; border-radius:10px; }
-.focused-detail-heading h2 { margin:0; font-size:25px; line-height:1.2; letter-spacing:-.5px; overflow-wrap:anywhere; }
-.focused-detail-heading p { color:#5a7a94; margin:4px 0 0; font-size:13px; }
-.focused-cta { display:flex; align-items:center; gap:8px; }
-.focused-cta .desktop-apply-open { min-width:102px; }
-.focused-status-form { display:flex; gap:8px; align-items:center; padding:13px 0; border-top:1px solid #dee8ef; border-bottom:1px solid #dee8ef; flex-wrap:wrap; }
-.focused-status-form button { color:#49697c; background:#f5f9fb; border:1px solid #d5e3ec; border-radius:6px; padding:7px 13px; font-size:11px; font-weight:650; }
-.focused-status-form button[aria-pressed=true] { background:#e0f1ef; color:#1e6970; border-color:#b0d9d5; opacity:1; }
-.focused-status-form small { margin-left:auto; color:#7890a1; font-size:11px; }
-.focused-detail-body { display:grid; grid-template-columns:minmax(0,1fr) minmax(190px,244px); gap:18px; padding-top:14px; }
-.focused-copy h3,.focused-match h3 { font-size:16px; margin:0 0 9px; }
-.focused-copy h3:not(:first-child) { margin-top:19px; }
-.focused-copy p,.focused-copy li { color:#4f7188; font-size:13px; line-height:1.6; }
+.focused-detail-heading { display:grid; grid-template-columns:54px minmax(0,1fr) auto; gap:.75rem; align-items:center; padding-bottom:1rem; }
+.focused-title-logo { width:54px; height:54px; font-size:1.65rem; }
+.focused-detail-heading h2 { margin:0; font-size:clamp(1.2rem,1.8vw,1.7rem); font-weight:700; line-height:1.25; letter-spacing:-.025em; overflow-wrap:anywhere; }
+.focused-detail-heading p { color:var(--muted); margin:.3rem 0 0; font-size:.83rem; }
+.focused-cta { display:flex; align-items:center; gap:.5rem; }
+.focused-cta .desktop-apply-open { min-width:100px; }
+.focused-status-form.detail-stage-form { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem; padding:.45rem 0; margin:0; border-block:1px solid var(--ui-border); }
+.focused-status-form small { margin-left:auto; font-size:.72rem; color:var(--muted); }
+.focused-detail-body { display:grid; grid-template-columns:minmax(0,1fr) minmax(190px,235px); gap:1rem; padding-top:1rem; }
+.focused-copy h3,.focused-match h3 { font-size:1.04rem; font-weight:700; margin:0 0 .65rem; }
+.focused-copy h3:not(:first-child) { margin-top:1.15rem; }
+.focused-copy p,.focused-copy li { color:#45576d; font-size:.88rem; line-height:1.65; }
 .focused-description { white-space:pre-wrap; overflow-wrap:anywhere; margin:0; }
-.focused-requirements { padding-left:18px; margin:6px 0 0; }
-.focused-requirements li { padding:2px 0; overflow-wrap:anywhere; }
-.focused-requirements li::marker { color:#5c9d9c; }
-.focused-review { border:1px solid #eed8a9; background:#fff9ee; border-radius:8px; padding:12px 14px; margin:18px 0; }
-.focused-review h4 { font-size:13px; margin:0; color:#8b5b22; }
-.focused-review p { color:#78582a; margin:4px 0; font-size:12px; }
-.focused-review small { color:#9a7d50; font-size:10px; }
-.focused-match { border:1px solid #d5e5ec; border-radius:11px; padding:16px; background:#f2f7f9; align-self:start; min-width:0; }
-.focused-match-score { display:flex; align-items:baseline; gap:4px; margin:9px 0; color:#153449; }
-.focused-match-score strong { font-size:36px; line-height:1.1; font-weight:750; letter-spacing:-1px; }
-.focused-match-score span,.focused-match p,.focused-match small { color:#6c879a; font-size:11px; line-height:1.5; }
-.focused-match-meter { height:6px; background:#dee9ee; border-radius:8px; overflow:hidden; margin-bottom:12px; }
-.focused-match-meter span { height:100%; display:block; background:#4e8991; border-radius:8px; }
-.focused-match .eligibility-badge { background:#fff3de; border:1px solid #efdab1; border-radius:5px; padding:4px 6px; color:#8c621f; font-size:10px; font-weight:750; display:inline-block; }
-.focused-match .eligibility--student_eligible .eligibility-badge { background:#def2ed; border-color:#bcded5; color:#216b5f; }
-.focused-match .eligibility-copy { margin:7px 0; }
-.focused-match .eligibility-more { font-size:11px; }
-.focused-match h4 { font-size:11px; margin:14px 0 5px; color:#527f94; }
-.focused-chips { display:flex; gap:4px; flex-wrap:wrap; }
-.focused-chips span { background:#dcefeb; color:#276f70; font-weight:650; font-size:10px; border-radius:5px; padding:4px 6px; overflow-wrap:anywhere; }
-.focused-chips.muted span { background:#e8eef1; color:#658292; }
-.focused-match small { display:block; margin-top:12px; }
-.focused-note { margin:12px 0 0; border:1px solid #d5e4ed; background:#f8fbfc; border-radius:9px; padding:12px; }
-.focused-note label,.focused-note textarea { display:block; width:100%; margin:0 0 8px; }
-.focused-note textarea { padding:8px; border:1px solid #cbdde6; border-radius:6px; resize:vertical; }
-.focused-note form>div { display:flex; justify-content:flex-end; gap:8px; }
-.focused-note [role=alert] { color:#a23933; margin:6px 0; font-size:12px; }
-.focused-detail-footer { display:flex; align-items:center; flex-wrap:wrap; gap:10px 16px; border-top:1px solid #dce7ee; padding-top:12px; margin-top:auto; font-weight:650; font-size:12px; }
-.focused-detail-footer button { border:0; background:transparent; color:#668095; font-size:12px; padding:0; }
-.focused-detail-footer a:not(:last-child) { border-right:1px solid #dce7ee; padding-right:16px; }
-.focused-full-link { margin-left:auto; }
-.focused-empty { margin:auto; text-align:center; color:#688496; }
-.focused-detail .desktop-apply-record { margin-top:16px; }
-.focused-page .desktop-apply-form input[name=contact] { border:1px solid #ccdeeb; border-radius:7px; padding:9px 12px; }
+.focused-requirements { padding-left:1.1rem; margin:.35rem 0 0; }
+.focused-requirements li { padding:.14rem 0; overflow-wrap:anywhere; }
+.focused-requirements li::marker { color:#426b86; }
+.focused-review { border:1px solid #e7d4a3; background:#fffaf0; border-radius:var(--radius-control); padding:.8rem .9rem; margin:1rem 0; }
+.focused-review h4 { font-size:.84rem; margin:0; color:#775514; }
+.focused-review p { color:#775514; margin:.35rem 0; font-size:.8rem; }
+.focused-review small { color:#7d6029; font-size:.72rem; }
+.focused-match { border:1px solid var(--ui-border); background:#f6f9fb; border-radius:var(--radius-card); padding:1rem; align-self:start; min-width:0; }
+.focused-match .match-score-card { min-height:80px; display:flex; align-items:baseline; flex-wrap:wrap; gap:.3rem; padding:.9rem; margin:.5rem 0 .7rem; border-radius:var(--radius-control); color:#fff; background:linear-gradient(130deg,#173f59,#15575c); box-shadow:none; min-width:0; }
+.focused-match .match-score-card strong { font-size:2rem; letter-spacing:-.035em; line-height:1; color:#fff; font-variant-numeric:tabular-nums; }
+.focused-match .match-score-card span { color:#d3e4ea; font-size:.73rem; }
+.focused-match .fit-meter { margin:.5rem 0 .8rem; }
+.focused-match p,.focused-match small { color:var(--muted); font-size:.75rem; line-height:1.5; }
+.focused-match .eligibility-copy { margin:.4rem 0; }
+.focused-match .eligibility-more { font-size:.74rem; }
+.focused-match h4 { color:#4c6076; font-size:.73rem; margin:.9rem 0 .35rem; }
+.focused-match small { display:block; margin-top:.75rem; }
+.focused-note { margin:.7rem 0 0; padding:1rem; border:1px solid #cfdae4; border-radius:var(--radius-card); background:#f7f9fc; box-shadow:var(--ui-shadow); }
+.focused-note label,.focused-note textarea { display:block; width:100%; margin:0 0 .5rem; }
+.focused-note .note-form > div { display:flex; justify-content:flex-end; gap:.5rem; }
+.focused-note [role=alert] { color:#a33333; margin:.4rem 0; font-size:.8rem; }
+.focused-detail-footer { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem .9rem; border-top:1px solid var(--ui-border); padding-top:.75rem; margin-top:auto; }
+.focused-detail-footer .triage-dismiss { min-height:36px; box-shadow:none; }
+.focused-detail-footer .desktop-card-linkedin { transform:none; margin-left:auto; }
+.focused-detail-footer .focused-full-link { font-size:.76rem; }
+.focused-empty { margin:auto; color:var(--muted); text-align:center; }
+.focused-detail .desktop-apply-record { margin-top:1rem; }
 @media(max-width:1100px) {
  .focused-grid { grid-template-columns:minmax(255px,30%) minmax(0,1fr); }
- .focused-detail { padding:17px; }
- .focused-detail-heading h2 { font-size:21px; }
- .focused-detail-body { grid-template-columns:minmax(0,1fr) minmax(175px,200px); gap:12px; }
+ .focused-detail { padding:1rem; }
+ .focused-detail-heading { grid-template-columns:45px minmax(0,1fr) auto; gap:.5rem; }
+ .focused-title-logo { width:45px; height:45px; }
+ .focused-detail-body { grid-template-columns:minmax(0,1fr) minmax(170px,200px); gap:.75rem; }
  .focused-cta .desktop-apply-open { min-width:0; }
 }
 @media(max-width:900px) {
  .focused-detail-heading { grid-template-columns:42px minmax(0,1fr); }
  .focused-cta { grid-column:2; }
  .focused-detail-body { grid-template-columns:1fr; }
- .focused-match { margin-bottom:14px; }
+ .focused-match { margin-bottom:.85rem; }
 }
 @media(max-width:730px) {
- .focused-appbar,.focused-shell { width:calc(100% - 24px); }
- .focused-appbar { height:66px; }
- .focused-demo { flex-direction:column; gap:3px; text-align:right; }
- .focused-demo>span:first-child { padding:4px; font-size:8px; }
- .focused-hero { padding:12px 14px; }
- .focused-hero h1 { font-size:25px; }
- .focused-coverage { padding:6px; font-size:10px; }
- .focused-tabs { grid-template-columns:repeat(2,minmax(0,1fr)); }
- .focused-tabs a { padding:9px; }
+ .focused-shell .app-bar { min-height:66px; }
+ .focused-shell .top-actions { align-items:flex-end; flex-direction:column; gap:.25rem; }
+ .focused-shell .top-actions .status { font-size:.55rem; }
+ .focused-tabs.stats-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
  .focused-grid { grid-template-columns:1fr; }
  .focused-inbox,.focused-detail { min-height:0; }
- .focused-detail { padding:14px; }
- .focused-detail-footer { margin-top:14px; }
- .focused-row-score strong { font-size:14px; }
+ .focused-detail { padding:.9rem; }
+ .focused-detail-footer { margin-top:.85rem; }
 }

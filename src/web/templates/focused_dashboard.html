@@ -2,15 +2,23 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Focused workspace · AJob synthetic preview</title>
-  <link rel="stylesheet" href="{{ url_for('static', path='desktop-focused-preview.css') }}?v=1">
-  <link rel="stylesheet" href="{{ url_for('static', path='desktop-apply-preview.css') }}?v=2">
+  {% include '_app_metadata.html' %}
+  <title>AJob · Focused synthetic preview</title>
+  {% for sheet in ('app.css','personal-notes.css','job-actions.css','workspace.css','desktop-triage.css','desktop-posting.css','desktop-status.css','add_job.css','desktop-apply-preview.css','desktop-focused-preview.css') %}
+  <link rel="stylesheet" href="{{ url_for('static', path=sheet) }}?v=focused-2">
+  {% endfor %}
 </head>
 <body class="focused-page">
-  <a class="focused-skip" href="#focused-detail">Skip to selected job</a>
-  <header class="focused-appbar"><a class="focused-brand" href="/focused?relevance=possible" aria-label="AJob focused workspace"><span class="focused-logo" aria-hidden="true">A<sup>+</sup></span><span><strong>A<span>Job</span></strong><small>AI CAREER AGENT</small></span></a><div class="focused-demo"><span>CONCEPT B · SYNTHETIC DEMO</span><span><i></i> Private workspace</span></div></header>
-  <main class="focused-shell">
-    <section class="focused-hero"><div><p>CAREER WORKSPACE / OVERVIEW</p><h1>Opportunity desk<span>.</span></h1><p>One workspace. Fewer clicks between discovery and application.</p></div><span class="focused-coverage"><i></i> No live scan</span></section>
+  <a class="skip-link" href="#focused-detail">Skip to selected job</a>
+  <main class="page-shell dashboard-shell focused-shell">
+    <header class="app-bar">
+      <a class="brand" href="/focused?relevance=possible" aria-label="AJob focused workspace"><span class="brand-mark" aria-hidden="true"><span class="brand-glyph">A</span><span class="brand-spark">&#10022;</span></span><span class="brand-lockup"><span class="brand-name">A<span>Job</span></span><span class="brand-tagline">AI career agent</span></span></a>
+      <div class="top-actions"><span class="status">CONCEPT B &middot; SYNTHETIC DEMO</span><span class="system-state"><span class="system-dot" aria-hidden="true"></span>Private workspace</span></div>
+    </header>
+    <section class="hero hero--desktop-quiet" id="main-content" tabindex="-1" aria-labelledby="dashboard-title">
+      <div><p class="eyebrow">Career workspace / Overview</p><h1 id="dashboard-title">Opportunity desk<span class="heading-period">.</span></h1><p class="hero-copy">Software opportunities, resume insights, and your next move &mdash; in one workspace.</p></div>
+      <div class="hero-actions hero-actions--corner"><span class="sources-button sources-button--glass focused-coverage">No live scan</span></div>
+    </section>
     <p id="focused-feedback" role="status" aria-live="polite"></p>
     <button id="focused-undo" type="button" class="button secondary" hidden>Undo dismissal</button>
     <div id="focused-content">{% include '_focused_workspace.html' %}</div>
