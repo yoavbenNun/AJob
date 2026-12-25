@@ -440,7 +440,7 @@ class OpenAIOrderingProvider:
         # upload, response-chain, model fallback, premium tier or cached write.
         try:
             with httpx.Client(
-                transport=self._transport or httpx.HTTPTransport(retries=0),
+                transport=self._transport or httpx.HTTPTransport(retries=0, verify=True, trust_env=False),
                 timeout=httpx.Timeout(30.0, connect=10.0), trust_env=False,
                 follow_redirects=False,
             ) as client:

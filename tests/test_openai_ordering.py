@@ -249,3 +249,17 @@ def test_corrupt_ledger_blocks_before_http(ledger):
         pytest.fail("External request")
     with pytest.raises(OrderingUnavailable):
         provider(ledger, forbidden).suggest_order(req())
+
+
+def test_default_transport_disallows_environment_ca_overrides(ledger, monkeypatch):
+    request = req()
+    created = []
+    def make_transport(**options):
+        created.append(options)
+        data = json.dumps(completed(request)).encode("utf-8")
+        return httpx.MockTransport(lambda outgoing: httpx.Response(
+            200, stream=httpx.ByteStream(data)))
+    monkeypatch.setattr(module.httpx, "HTTPTransport", make_transport)
+    p = OpenAIOrderingProvider(ledger, enabled=True, credential=lambda: SYNTHETIC_KEY)
+    assert p.suggest_order(request)["ordered_fact_ids"] == ["f1", "f0"]
+    assert created == [{"retries": 0, "verify": True, "trust_env": False}]
