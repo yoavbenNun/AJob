@@ -87,12 +87,22 @@
     if (!button || button.disabled) return;
     event.preventDefault();
     const error = button.closest(".mobile-apply-record").querySelector(".mobile-apply-milestone-error");
-    button.disabled = true; error.hidden = true;
+    const pending = Array.from(button.closest(".mobile-apply-record").querySelectorAll("[data-mobile-milestone]")); pending.forEach(control => { control.disabled = true; }); button.setAttribute("aria-busy", "true"); error.hidden = true;
     try {
       const result = await post(button.dataset.jobId, "milestone", { artifact_id:button.dataset.artifactId,
         expected_status:"applied", milestone:button.dataset.mobileMilestone, recorded:"yes", csrf_token:button.dataset.csrf });
       if (result.recorded !== button.dataset.mobileMilestone) throw new Error("Could not verify saved milestone.");
-      location.reload();
-    } catch (err) { error.textContent = err.message; error.hidden = false; button.disabled = false; }
+      // Read the committed record back before displaying a checked circle.
+      const detail = await fetch(`/jobs/${encodeURIComponent(button.dataset.jobId)}`, {credentials:"same-origin", cache:"no-store", headers:{Accept:"text/html"}});
+      if (!detail.ok) throw new Error("Saved, but could not verify the updated view. Refresh to confirm.");
+      const fresh = new DOMParser().parseFromString(await detail.text(), "text/html").querySelector(".mobile-apply-record");
+      const row = fresh?.querySelector(`[data-milestone-row="${button.dataset.mobileMilestone}"]`);
+      if (fresh?.dataset.applicationId !== button.dataset.artifactId || !row?.querySelector("[aria-checked=true]")) throw new Error("Could not verify the saved milestone. Refresh to confirm.");
+      const current = button.closest(".mobile-apply-record");
+      row.classList.add("just-recorded");
+      current.replaceWith(fresh);
+      fresh.querySelector(".mobile-apply-announcement").textContent = `${button.getAttribute("aria-label")} recorded.`;
+      const next = fresh.querySelector("[data-mobile-milestone]"); if (next) next.focus({preventScroll:true});
+    } catch (err) { error.textContent = err.message; error.hidden = false; pending.forEach(control => { control.disabled = false; }); button.removeAttribute("aria-busy"); }
   });
 })();

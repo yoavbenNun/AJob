@@ -152,9 +152,33 @@ def test_real_headless_mobile_sheet_and_keyboard_resize(demo,width,height):
                 sheet.locator("[data-mobile-apply-confirm]").click()
                 expect(page.get_by_text("Demo Contact",exact=True)).to_be_visible()
                 expect(page.get_by_role("link",name="Download PDF")).to_be_visible()
-                page.get_by_role("checkbox",name="Mark official referral email").click()
-                expect(page.get_by_role("checkbox",name="Mark official referral email")).to_have_count(0)
-                expect(page.get_by_role("checkbox",name="Mark reply received")).to_be_visible()
+                reply=page.get_by_role("checkbox",name="Reply received")
+                referral=page.get_by_role("checkbox",name="Official referral email")
+                expect(reply).to_have_attribute("aria-checked","false")
+                expect(referral).to_have_attribute("aria-checked","false")
+                for control in (reply,referral):
+                    box=control.bounding_box(); assert box["width"]>=43.99 and box["height"]>=43.99  # Browser subpixel rounding
+                # A server error never marks the circle or starts the success effect.
+                failure_route="**/apply-preview/milestone"
+                page.route(failure_route,lambda route:route.fulfill(status=500,body="error"))
+                referral.focus(); referral.press("Space")
+                expect(page.get_by_role("alert").filter(has_text="Could not complete")).to_be_visible()
+                expect(referral).to_have_attribute("aria-checked","false")
+                expect(page.locator(".just-recorded")).to_have_count(0)
+                page.unroute(failure_route)
+                # Receiving referral directly leaves reply unrecorded.
+                page.emulate_media(reduced_motion="reduce" if width==430 else "no-preference")
+                referral.focus(); referral.press("Space")
+                expect(referral).to_have_attribute("aria-checked","true")
+                expect(reply).to_have_attribute("aria-checked","false")
+                expect(reply).to_be_enabled()
+                expect(page.locator(".just-recorded")).to_have_count(1)
+                animation=page.locator(".just-recorded .mobile-apply-milestone-mark").evaluate("e=>getComputedStyle(e).animationName")
+                assert animation == ("none" if width == 430 else "mobile-apply-confirmed")
+                # Simulate increased text sizing / zoom without real Safari.
+                page.evaluate("document.documentElement.style.fontSize='150%'")
+                assert page.evaluate("document.documentElement.scrollWidth")<=width
+                page.evaluate("document.documentElement.style.fontSize=''")
                 page.goto(origin+"/?view=applied")
                 expect(page.get_by_text("Stage 3",exact=True)).to_be_visible()
                 assert page.evaluate("document.documentElement.scrollWidth")<=width
