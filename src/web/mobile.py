@@ -41,6 +41,10 @@ _STATUS_PATH = re.compile(r"/jobs/[1-9][0-9]{0,17}/status", re.ASCII)
 _VIEW_PATH = re.compile(r"/jobs/[1-9][0-9]{0,17}/view", re.ASCII)
 _NOTE_PATH = re.compile(r"/jobs/[1-9][0-9]{0,17}/personal-note", re.ASCII)
 _STATUS_FORM_BYTES = 512
+_PREVIEW_APPLY_PATH = re.compile(r"/jobs/[1-9][0-9]{0,17}/apply-preview/(generate|confirm|milestone)", re.ASCII)
+_PREVIEW_PDF_PATH = re.compile(r"/jobs/[1-9][0-9]{0,17}/apply-preview/pdf/[0-9a-f]{32}", re.ASCII)
+_PREVIEW_ASSETS = {"/mobile-apply-preview.css": ("mobile-apply-preview.css", "text/css"),
+                   "/mobile-apply-preview.js": ("mobile-apply-preview.js", "application/javascript")}
 _ASSETS = {
     "/manifest.webmanifest": ("mobile-manifest.webmanifest", "application/manifest+json"),
     "/app.css": ("mobile.css", "text/css"),
@@ -79,7 +83,8 @@ class MobileAccess:
 class _Boundary:
     """Trust only the direct loopback peer and Tailscale Serve's sanitized identity."""
 
-    def __init__(self, app, access, *, status_enabled=False, manual_views_enabled=False, notes_enabled=False, add_job_enabled=False):
+    def __init__(self, app, access, *, status_enabled=False, manual_views_enabled=False, notes_enabled=False,
+                 add_job_enabled=False, apply_preview_enabled=False):
         self.app = app
         self.host = access.host.encode("ascii")
         self.login = access.owner_login.encode("ascii")
@@ -87,6 +92,7 @@ class _Boundary:
         self.manual_views_enabled = manual_views_enabled
         self.notes_enabled = notes_enabled
         self.add_job_enabled = add_job_enabled
+        self.apply_preview_enabled = apply_preview_enabled
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
@@ -120,13 +126,16 @@ class _Boundary:
         manual_view_path = self.manual_views_enabled and _VIEW_PATH.fullmatch(path)
         note_path = self.notes_enabled and _NOTE_PATH.fullmatch(path)
         add_job_path = self.add_job_enabled and path == "/jobs/import"
-        if path != "/" and path not in _ASSETS and not _JOB_PATH.fullmatch(path) and not status_path and not manual_view_path and not note_path and not add_job_path:
+        preview_post = self.apply_preview_enabled and _PREVIEW_APPLY_PATH.fullmatch(path)
+        preview_read = self.apply_preview_enabled and (_PREVIEW_PDF_PATH.fullmatch(path) or path in _PREVIEW_ASSETS)
+        if (path != "/" and path not in _ASSETS and not _JOB_PATH.fullmatch(path) and not status_path
+                and not manual_view_path and not note_path and not add_job_path and not preview_post and not preview_read):
             return await PlainTextResponse("Not found", status_code=404)(scope, receive, secure_send)
         # Reject alternate URL encodings rather than accidentally routing a broader path.
         canonical_path = path.encode("ascii")
         if scope.get("raw_path", canonical_path) != canonical_path:
             return await PlainTextResponse("Not found", status_code=404)(scope, receive, secure_send)
-        allowed = {"GET", "POST"} if note_path else {"POST"} if status_path or manual_view_path or add_job_path else {"GET", "HEAD"}
+        allowed = {"GET", "POST"} if note_path else {"POST"} if status_path or manual_view_path or add_job_path or preview_post else {"GET", "HEAD"}
         if scope["method"] not in allowed:
             return await PlainTextResponse("Method not allowed", status_code=405,
                                            headers={"Allow": ", ".join(sorted(allowed))})(scope, receive, secure_send)
@@ -147,8 +156,31 @@ def _safe_employer_link(value: str) -> str:
 
 def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer=None, manual_views_path=None,
                       shared_triage_path=None, notes_path=None, source_health_path=None, source_health_postgres=None,
-                      manual_import_path=None):
+                      manual_import_path=None, apply_preview=None):
     """Private receiver; notes are opt-in for the installed owner workspace."""
+    if apply_preview is not None:
+        # Only an explicit synthetic fixture and fixed dummy identity can use
+        # this feature. No runtime environment switch or real repository path.
+        from src.web.desktop_apply_preview import DesktopApplyPreview
+        from src.web.mobile_apply_preview import PREVIEW_HOST, PREVIEW_OWNER
+        from src.resume.resume_parser import parse_resume_text
+        if (not isinstance(apply_preview, DesktopApplyPreview) or jobs is not apply_preview.repository
+                or access != MobileAccess(PREVIEW_HOST, PREVIEW_OWNER)
+                or any(arg is not None for arg in (profile, status_writer, manual_views_path, shared_triage_path,
+                                                   notes_path, source_health_path, source_health_postgres,
+                                                   manual_import_path))):
+            raise ValueError("Apply preview requires isolated synthetic storage")
+        profile = parse_resume_text("Synthetic Student\nSKILLS\nPython, C, SystemVerilog\nEDUCATION\nB.Sc. Software Engineering (in progress)")
+        shared_triage_path = apply_preview.root / "desktop_job_triage.db"
+        notes_path = apply_preview.root / "notes.db"
+        from src.storage.personal_notes_repository import PersonalNotesRepository
+        PersonalNotesRepository(notes_path).initialize()
+        source_health_path = apply_preview.root / "no-source-health.json"
+
+        def status_writer(job_id, target, expected):
+            job = jobs.get_by_id(job_id)
+            return bool(job is not None and apply_preview.supports(job)
+                        and jobs.update_status(job_id, target, expected_status=expected))
     manual_jobs = LocalJobs(jobs, manual_import_path) if manual_import_path is not None and status_writer and shared_triage_path else None
     add_job_token = secrets.token_urlsafe(32) if manual_jobs else None
     if manual_jobs:
@@ -182,6 +214,9 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
         if job.status != "new":
             return None, None
         if job.id in choices:
+            if apply_preview is not None:
+                from src.matching.resume_matcher import match_resume_to_job
+                return choices[job.id], match_resume_to_job(profile, job).score
             return choices[job.id], None
         old = legacy.get(job.id)
         if old:
@@ -206,7 +241,9 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
         message = f"{job_id}:{expected}".encode("ascii")
         return hmac.digest(status_key, message, "sha256").hex()
     def page(template, **values):
-        return Response(_TEMPLATES.get_template(template).render(linkedin_people_url=linkedin_people_url, **values), media_type="text/html")
+        return Response(_TEMPLATES.get_template(template).render(mobile_apply_preview=apply_preview,
+                                                                 linkedin_people_url=linkedin_people_url,
+                                                                 **values), media_type="text/html")
 
     def home(request):
         if len(request.scope.get("query_string", b"")) > 1500:
@@ -300,7 +337,11 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
                                         for job, _, _ in visible if job.id in visible_ids}
                     if manual_views_enabled else {},
                     total=len(matching), profile_available=profile is not None or stage_a_enabled(),
-                    stage_a_reason=stage_a_reason if stage_a_enabled() else None,
+                    mobile_apply_tokens={job.id: status_token(job.id, job.status) for job, _, _ in visible}
+                    if apply_preview is not None else {},
+                    mobile_apply_records={job.id: apply_preview.latest(job) for job, _, _ in visible}
+                    if apply_preview is not None else {},
+                    stage_a_reason=stage_a_reason if stage_a_enabled() or apply_preview is not None else None,
                     source_health=load_source_health(source_health_path, postgres=source_health_postgres),
                     view=view, location=scope, status=status, company=company, q=query,
                     companies=sorted(company_options, key=str.casefold), statuses=JOB_STATUSES,
@@ -333,6 +374,9 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
                         manual_views_enabled=manual_views_enabled,
                         manual_view=legacy.get(job.id, "auto"),
                         manual_view_token=manual_view_token(job.id, job.status) if manual_views_enabled else None,
+                        mobile_apply_tokens={job.id: status_token(job.id, job.status)}
+                        if apply_preview is not None else {},
+                        mobile_apply_record=apply_preview.latest(job) if apply_preview is not None else None,
                         status_enabled=status_enabled, statuses=JOB_STATUSES,
                         status_token=status_token(job.id, job.status) if status_enabled else None,
                         status_saved=status_enabled and request.url.query == "status=saved")
@@ -370,6 +414,8 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
         if (not re.fullmatch(r"[0-9a-f]{64}", token)
                 or not hmac.compare_digest(token, status_token(job_id, data["expected"]))):
             return PlainTextResponse("Forbidden", status_code=403)
+        if apply_preview is not None and data["status"] == "applied":
+            return PlainTextResponse("Use the Apply preview confirmation.", status_code=403)
         try:
             if shared:
                 changed = await run_in_threadpool(shared.move, job_id, data["status"], data["expected"],
@@ -415,6 +461,8 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
             return PlainTextResponse("Invalid view request", status_code=400)
         token = data["csrf_token"]
         action = data["view"]
+        if apply_preview is not None and action == "applied":
+            return PlainTextResponse("Use the Apply preview confirmation.", status_code=403)
         if shared and action == "undo-dismiss":
             if not re.fullmatch(r"[0-9]{10}:[0-9a-f]{64}", token):
                 return PlainTextResponse("Forbidden", status_code=403)
@@ -498,8 +546,10 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
             return PlainTextResponse("Could not load or save the note. Please try again.", status_code=503)
         return JSONResponse({"note": note, "token": note_token(job_id, note)})
 
+    assets = {**_ASSETS, **_PREVIEW_ASSETS} if apply_preview is not None else _ASSETS
+
     def asset(request):
-        path, media = _ASSETS[request.url.path]
+        path, media = assets[request.url.path]
         return Response((_WEB / "static" / path).read_bytes(), media_type=media)
 
     routes = [Route("/", home), Route("/jobs/{job_id:int}", detail)]
@@ -511,6 +561,10 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
         routes.append(Route("/jobs/{job_id:int}/personal-note", personal_note, methods=["GET", "POST"]))
     if manual_jobs:
         routes.append(Route("/jobs/import", add_job_post, methods=["POST"]))
-    routes.extend(Route(path, asset) for path in _ASSETS)
+    if apply_preview is not None:
+        from src.web.mobile_apply_preview import routes as preview_routes
+        routes.extend(preview_routes(apply_preview, access, status_token))
+    routes.extend(Route(path, asset) for path in assets)
     return _Boundary(Starlette(debug=False, routes=routes), access, status_enabled=status_enabled,
-                     manual_views_enabled=manual_views_enabled, notes_enabled=notes is not None, add_job_enabled=bool(manual_jobs))
+                     manual_views_enabled=manual_views_enabled, notes_enabled=notes is not None,
+                     add_job_enabled=bool(manual_jobs), apply_preview_enabled=apply_preview is not None)

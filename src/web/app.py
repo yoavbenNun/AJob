@@ -103,12 +103,26 @@ def create_app(
     contact_people_path: str | Path | None = None,
     source_health_path: str | Path | None = None,
     source_health_postgres=None,
+    desktop_apply_preview=None,
 ) -> FastAPI:
     """Create a local dashboard backed by the configured job repository."""
     if source_health_path is None and cloud_services is None:
         source_health_path = os.environ.get("AJOB_SOURCE_HEALTH_PATH")
     from src.web.local_https_jobs import LocalHttpsJobRepository
-    if not cloud_services and os.getenv("AJOB_LOCAL_JOB_HTTPS") == "1":
+    if desktop_apply_preview is not None:
+        # Only the explicit prototype factory can supply a brand-new demo DB.
+        # Do not read credentials, profile or real storage when in preview.
+        from src.web.desktop_apply_preview import DesktopApplyPreview
+        if (not isinstance(desktop_apply_preview, DesktopApplyPreview) or cloud_services is not None
+                or resume_directory is not None or notification_recipient_updater is not None
+                or source_health_postgres is not None
+                or Path(database_path).resolve() != desktop_apply_preview.database_path
+                or any(path is None or Path(path).resolve().parent != desktop_apply_preview.root
+                       for path in (outreach_database_path, application_database_path,
+                                    personal_notes_database_path, contact_people_path, source_health_path))):
+            raise ValueError("Apply preview requires isolated synthetic storage")
+        repository = desktop_apply_preview.repository
+    elif not cloud_services and os.getenv("AJOB_LOCAL_JOB_HTTPS") == "1":
         repository = LocalHttpsJobRepository.from_env()
     else:
         repository = cloud_services.jobs if cloud_services else create_job_repository(database_path)
@@ -207,7 +221,7 @@ def create_app(
 
     app_started_at = datetime.now(timezone.utc)
     configured_strict_feed = os.getenv("AJOB_STRICT_STUDENT_FEED")
-    strict_student = (
+    strict_student = desktop_apply_preview is not None or (
         configured_strict_feed != "0" if strict_student_default
         else configured_strict_feed == "1"
     )
@@ -258,6 +272,8 @@ def create_app(
         }
 
     def private_dashboard_views():
+        if desktop_apply_preview is not None:
+            return {}
         # The iPhone dashboard is the only writer. Its replace is atomic.
         # Read each request so manual moves appear on desktop without a restart.
         sidecar = project_root.parent.parent / "private-mobile-stage-v1" / "manual-job-views.json"
@@ -281,7 +297,8 @@ def create_app(
     triage_labels = {"relevant": "Relevant roles", "possible": "Needs review",
                      "reviewed": "Reviewed", "applied": "Applied"}
     triage_db = notes_path.parent / "desktop_job_triage.db" if triage_enabled else None
-    manual_jobs = LocalJobs(repository, notes_path.with_name("manual_jobs.db")) if triage_enabled else None
+    manual_jobs = (LocalJobs(repository, notes_path.with_name("manual_jobs.db"))
+                   if triage_enabled and desktop_apply_preview is None else None)
     if manual_jobs:
         repository = manual_jobs
 
@@ -348,6 +365,9 @@ def create_app(
         except (ValueError, OSError):
             return None
 
+    app.state.desktop_apply_preview = desktop_apply_preview
+    if desktop_apply_preview is not None:
+        desktop_apply_preview.mount(app, csrf_token)
     app.state.desktop_triage = triage_enabled
     app.state.desktop_triage_labels = triage_labels
     app.state.desktop_triage_stage = detail_stage if triage_enabled else None
@@ -581,6 +601,7 @@ def create_app(
                 "updated": updated,
                 "dashboard_stats": dashboard_stats,
                 "desktop_triage": triage_enabled,
+                "desktop_apply_preview": desktop_apply_preview,
                 "dismissal_reasons": REASONS if triage_enabled and not cloud_services else {},
                 "add_job_token": request_csrf(request) if manual_jobs else None,
                 "add_job_destination": "/?relevance=possible#opportunities",
@@ -1017,6 +1038,8 @@ def create_app(
         form = parse_qs((await request.body()).decode("utf-8"), keep_blank_values=True)
         _validate_csrf(form, request_csrf(request))
         requested_status = form.get("status", [""])[0]
+        if desktop_apply_preview is not None and requested_status == "applied":
+            raise HTTPException(status_code=403, detail="Use the Apply preview confirmation.")
         if triage_enabled:
             if requested_status not in triage_labels:
                 raise HTTPException(status_code=400, detail="Unknown dashboard status")
@@ -1252,6 +1275,9 @@ def _detail_response(request: Request, job: JobPosting, **context: object):
             "match_supported": match_supported,
             "statuses": JOB_STATUSES,
             "desktop_triage": request.app.state.desktop_triage,
+            "desktop_apply_preview": request.app.state.desktop_apply_preview,
+            "desktop_apply_record": (request.app.state.desktop_apply_preview.latest(job)
+                                     if request.app.state.desktop_apply_preview is not None else None),
             "posting_preview": (summarize_posting(job.description, job.requirements)
                                 if request.app.state.desktop_triage else None),
             "triage_labels": request.app.state.desktop_triage_labels,

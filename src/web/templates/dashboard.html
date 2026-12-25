@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/static/add_job.css?v=2">
   <script src="/static/add_job.js?v=2" defer></script>
   {% endif %}
+  {% if desktop_apply_preview %}<link rel="stylesheet" href="{{ url_for('static', path='desktop-apply-preview.css') }}?v=2">{% endif %}
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -27,7 +28,7 @@
       <div class="top-actions">
         {% if cloud_mode %}
         <form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button secondary" type="submit">Sign out</button></form>
-        {% else %}
+        {% elif not desktop_apply_preview %}
         <details class="email-menu settings-menu">
           <summary class="button secondary settings-button">Update email</summary>
           <div class="settings-popover">
@@ -57,7 +58,7 @@
           </div>
         </details>
         {% endif %}
-        <div class="system-state"><span class="system-dot" aria-hidden="true"></span>Private workspace</div>
+        <div class="system-state"><span class="system-dot" aria-hidden="true"></span>{% if desktop_apply_preview %}Synthetic preview{% else %}Private workspace{% endif %}</div>
       </div>
     </header>
     <section class="hero{% if desktop_triage %} hero--desktop-quiet{% endif %}" id="main-content" tabindex="-1" aria-labelledby="dashboard-title">
@@ -67,6 +68,7 @@
         <p class="hero-copy">Software opportunities, resume insights, and your next move — in one workspace.</p>
       </div>
       <div class="hero-actions{% if desktop_triage %} hero-actions--corner{% endif %}">
+        {% if desktop_apply_preview %}<span class="sources-button sources-button--glass">No live scan</span>{% else %}
         <details class="sources-menu">
           <summary class="{% if desktop_triage %}sources-button sources-button--glass{% else %}button secondary sources-button{% endif %}" aria-label="Show the {{ scanned_companies|length }} companies included in scans">Scanning {{ scanned_companies|length }} companies</summary>
           <div class="sources-popover" popover="auto">
@@ -76,7 +78,7 @@
             <ul class="sources-list">{% for company_name in scanned_companies %}<li>{{ company_name }}</li>{% endfor %}</ul>
             {% if paused_companies %}<details class="paused-sources"><summary>{{ paused_companies|length }} configured sources paused</summary><p>{{ paused_companies|join(' · ') }}</p></details>{% endif %}
           </div>
-        </details>
+        </details>{% endif %}
         {% if not desktop_triage %}
         <a class="button secondary desk-action" href="#opportunities">Browse opportunities <span aria-hidden="true">↓</span></a>
         {% endif %}
@@ -86,7 +88,7 @@
       {% if desktop_triage %}
       {% set scope_suffix = '' if location_scope == 'israel' else '&location=' ~ location_scope %}
       {% for stage, label in triage_labels.items() %}
-      <a class="stat-card stat-card-link{% if relevance == stage %} stat-card--accent{% endif %}"{% if relevance == stage %} aria-current="page"{% endif %} href="/?relevance={{ stage }}{{ scope_suffix }}#opportunities" data-triage-target="{{ stage }}"><span>{{ label }}</span><strong>{{ dashboard_stats[stage] }}</strong><small>{{ {'relevant':'Israel and remote','possible':'Check eligibility','reviewed':'Decisions in progress','applied':'Applications tracked'}[stage] }}</small></a>
+      <a class="stat-card stat-card-link{% if relevance == stage %} stat-card--accent{% endif %}"{% if relevance == stage %} aria-current="page"{% endif %} href="/?relevance={{ stage }}{{ scope_suffix }}#opportunities" data-triage-target="{{ stage }}"{% if desktop_apply_preview and stage == 'applied' %} data-triage-drop-disabled{% endif %}><span>{{ label }}</span><strong>{{ dashboard_stats[stage] }}</strong><small>{{ {'relevant':'Israel and remote','possible':'Check eligibility','reviewed':'Decisions in progress','applied':'Applications tracked'}[stage] }}</small></a>
       {% endfor %}
       {% else %}
       <div class="stat-card"><span>Relevant roles</span><strong>{{ dashboard_stats.relevant }}</strong><small>Israel and remote</small></div>
@@ -123,8 +125,9 @@
       <div class="job-grid" aria-label="Job results">
         {% for job in jobs %}
         {% set match = job_matches.get(job.id) %}
+        {% set preview_record = desktop_apply_preview.latest(job) if desktop_apply_preview else none %}
         <article class="job-card" data-job-id="{{ job.id }}" data-status="{{ job.status }}"{% if desktop_triage %} data-triage-csrf="{{ csrf_token }}" data-triage-stage="{{ triage_buckets.get(job.id) or '' }}"{% endif %}>
-          <div class="job-card__heading"><div class="company-label"><span class="company-mark"><img src="{{ url_for('static', path='logos/' ~ company_logos.get(job.company|lower, 'company-generic.svg')) }}" alt="" aria-hidden="true"></span><p>{{ job.company }}</p></div>{% if desktop_triage %}<span class="triage-grip" draggable="true" role="img" aria-label="Drag to move {{ job.title }}" title="Drag to move this role">&#8230;</span>{% endif %}<span class="status status--{{ job.status }}">{% if desktop_triage %}{{ triage_labels.get(triage_buckets.get(job.id), '') }}{% else %}{{ job.status|status_label }}{% endif %}</span></div>
+          <div class="job-card__heading"><div class="company-label"><span class="company-mark"><img src="{{ url_for('static', path='logos/' ~ company_logos.get(job.company|lower, 'company-generic.svg')) }}" alt="" aria-hidden="true"></span><p>{{ job.company }}</p></div>{% if desktop_triage %}<span class="triage-grip" draggable="true" role="img" aria-label="Drag to move {{ job.title }}" title="Drag to move this role">&#8230;</span>{% endif %}{% if preview_record %}<span class="desktop-apply-card-progress"><span class="desktop-apply-stage" data-apply-stage="{{ preview_record.stage }}" aria-label="Application progress, Stage {{ preview_record.stage }}">Stage {{ preview_record.stage }}</span>{% endif %}<span class="status status--{{ job.status }}">{% if desktop_triage %}{{ triage_labels.get(triage_buckets.get(job.id), '') }}{% else %}{{ job.status|status_label }}{% endif %}</span>{% if preview_record %}</span>{% endif %}</div>
           <h2><a href="/jobs/{{ job.id }}">{{ job.title }}</a></h2>
           <p class="location"><span aria-hidden="true">●</span>{{ job.location }}</p>
           {% if match %}
@@ -138,8 +141,9 @@
               {% if match.missing_skills %}<li><strong>Not in your resume</strong><span>{{ match.missing_skills[:4]|join(', ') }}{% if match.missing_skills|length > 4 %} +{{ match.missing_skills|length - 4 }}{% endif %}</span></li>{% endif %}
             </ul>{% endif %}
           </div>
-          {% elif job.id in resume_match_failed_ids %}<p class="match-prompt eligibility--unknown">Match score unavailable for this job. Review its requirements manually.</p>{% elif resume_match_error %}<p class="match-prompt eligibility--unknown">The active resume could not be analyzed. Upload a valid PDF or DOCX.</p>{% else %}<p class="match-prompt eligibility--unknown">Update your resume to see a match score.</p>{% endif %}
+          {% elif job.id in resume_match_failed_ids %}<p class="match-prompt eligibility--unknown">Match score unavailable for this job. Review its requirements manually.</p>{% elif resume_match_error %}<p class="match-prompt eligibility--unknown">The active resume could not be analyzed. Upload a valid PDF or DOCX.</p>{% elif desktop_apply_preview %}<p class="match-prompt eligibility--unknown">No real CV used in this preview.</p>{% else %}<p class="match-prompt eligibility--unknown">Update your resume to see a match score.</p>{% endif %}
           {% if stage_a_reason and job.status == "new" and job.stage_a_classification == "possible" %}<p class="match-prompt">{{ stage_a_reason(job) }}</p>{% endif %}
+          {% if desktop_apply_preview %}{% include "_desktop_apply_button.html" %}{% endif %}
           {% if desktop_triage %}
           {% set original, linkedin = desktop_card_links[job.id] %}
           <div class="desktop-card-shortcuts">
@@ -189,5 +193,6 @@
   <script src="{{ url_for('static', path='job-actions.js') }}?v=1" defer></script>
   {% if desktop_triage %}<div class="triage-feedback" role="status" aria-live="polite" hidden><span></span><button type="button" class="triage-undo" hidden>Undo</button><button type="button" class="triage-close" aria-label="Close notification">&#215;</button></div><script src="{{ url_for('static', path='desktop-triage.js') }}?v=4" defer></script>{% endif %}
 {% if desktop_triage %}{% include '_desktop_status_toast.html' %}{% endif %}
+{% if desktop_apply_preview %}{% include "_desktop_apply_dialog.html" %}{% endif %}
 </body>
 </html>

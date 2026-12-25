@@ -1,0 +1,20 @@
+{% if mobile_apply_record %}
+<section class="detail-card mobile-apply-record" aria-label="Application progress" data-application-id="{{ mobile_apply_record.artifact_id }}">
+  <div class="mobile-apply-record-heading"><h2>Application progress</h2><span class="chip mobile-apply-progress" aria-label="Application stage {{ mobile_apply_record.stage }}">Stage {{ mobile_apply_record.stage }}</span></div>
+  {% set confirmed_count = 1 + (1 if mobile_apply_record.contact_replied_at_display else 0) + (1 if mobile_apply_record.referral_email_received_at_display else 0) %}
+  <div class="mobile-apply-summary"><span class="mobile-apply-count"><strong>{{ confirmed_count }}</strong> of 3 confirmed</span><span class="mobile-apply-contact-summary">LinkedIn contact <strong>{{ mobile_apply_record.contact }}</strong></span></div>
+  <ol class="mobile-apply-timeline">
+  {% for key,label,at in [('message_sent','LinkedIn message sent',mobile_apply_record.confirmed_at_display),('contact_replied','Reply received',mobile_apply_record.contact_replied_at_display),('referral_email_received','Official referral email',mobile_apply_record.referral_email_received_at_display)] %}
+    <li class="mobile-apply-milestone{% if at %} done{% endif %}" data-milestone-row="{{ key }}">
+      <button class="mobile-apply-milestone-toggle" type="button" role="checkbox" aria-checked="{{ 'true' if at else 'false' }}" aria-label="{{ label }}"{% if at %} disabled{% else %} data-mobile-milestone="{{ key }}" data-job-id="{{ job.id }}" data-artifact-id="{{ mobile_apply_record.artifact_id }}" data-csrf="{{ mobile_apply_tokens[job.id] }}"{% endif %}>
+        <span class="mobile-apply-milestone-mark" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none"><path d="m5 10 3.3 3.3L15 6.6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      </button>
+      <div><strong>{{ label }}</strong><small>{{ at or ('Tap when received · reply optional' if key == 'referral_email_received' else 'Tap when received') }}</small></div>
+    </li>
+  {% endfor %}
+  </ol>
+  <div class="mobile-apply-artifact"><span class="mobile-apply-pdf-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3h7l4 4v14H7zM14 3v5h4M10 13h5M10 16h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><strong>Tailored CV used</strong><small>Private copy · Mock PDF</small></div><a download href="/jobs/{{ job.id }}/apply-preview/pdf/{{ mobile_apply_record.artifact_id }}">Download PDF</a></div>
+  <p class="mobile-apply-milestone-error" role="alert" hidden></p>
+  <span class="mobile-apply-announcement" role="status" aria-live="polite"></span>
+</section>
+{% endif %}

@@ -11,7 +11,7 @@
         <span class="detail-status-label" id="job-status-label">Status</span>
         <div class="detail-status-options" role="group" aria-labelledby="job-status-label">
           {% for value,label in stage_labels.items() %}
-          <button type="submit" name="status" value="{{ value }}" aria-pressed="{{ 'true' if value == stage else 'false' }}">{{ label }}</button>
+          <button type="submit" name="status" value="{{ value }}" aria-pressed="{{ 'true' if value == stage else 'false' }}"{% if mobile_apply_preview and value == 'applied' %} disabled title="Use Apply to record this application"{% endif %}>{{ label }}</button>
           {% endfor %}
         </div>
         {% else %}
@@ -50,6 +50,7 @@
     </a>
     </div>
   </header>
+  {% if mobile_apply_preview %}{% include "_mobile_apply_button.html" %}{% include "_mobile_apply_record.html" %}{% endif %}
   {% if job.description %}
   <section class="detail-card job-overview">
     <h2>Description</h2>

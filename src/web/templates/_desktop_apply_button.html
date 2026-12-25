@@ -1,0 +1,3 @@
+{% if desktop_apply_preview and desktop_apply_preview.can_apply(job) %}
+<button class="button desktop-apply-open" type="button" data-desktop-apply-open data-job-id="{{ job.id }}" data-job-title="{{ job.title }}" data-job-status="{{ job.status }}" data-csrf="{{ csrf_token }}" aria-haspopup="dialog">Apply</button>
+{% endif %}

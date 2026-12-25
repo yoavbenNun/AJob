@@ -1,0 +1,12 @@
+<dialog class="desktop-apply-dialog" aria-labelledby="desktop-apply-title">
+  <form class="desktop-apply-form">
+    <header><p class="eyebrow">Synthetic prototype</p><h2 id="desktop-apply-title">Apply</h2><p class="desktop-apply-job"></p></header>
+    <label>LinkedIn contact<input name="contact" placeholder="Contact name" required maxlength="120" autocomplete="off"></label>
+    <div class="desktop-apply-generate-row"><button class="button secondary" type="button" data-apply-generate>Generate Tailored CV</button><a class="text-link desktop-apply-download" hidden download>Download PDF</a></div>
+    <p class="desktop-apply-hint">Mock PDF only. No real CV is read, no model is called, and nothing is sent to LinkedIn.</p>
+    <label class="desktop-apply-check"><input type="checkbox" name="message_sent" disabled> LinkedIn message sent manually</label>
+    <p class="desktop-apply-message" role="status" aria-live="polite"></p>
+    <div class="desktop-apply-footer"><button type="button" class="button secondary" data-apply-cancel>Cancel</button><button class="button" type="submit" data-apply-confirm disabled>Apply</button></div>
+  </form>
+</dialog>
+<script src="{{ url_for('static', path='desktop-apply-preview.js') }}?v=2" defer></script>

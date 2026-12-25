@@ -13,11 +13,12 @@
   <link rel="stylesheet" href="{{ url_for('static', path='desktop-status.css') }}?v=1">
   <script src="{{ url_for('static', path='desktop-status.js') }}?v=2" defer></script>
   {% endif %}
+  {% if desktop_apply_preview %}<link rel="stylesheet" href="{{ url_for('static', path='desktop-apply-preview.css') }}?v=2">{% endif %}
 </head>
 <body>
   <a class="skip-link" href="#job-content">Skip to job details</a>
   <main class="page-shell detail-shell{% if desktop_triage %} detail-shell--glass-actions{% endif %}">
-    <header class="app-bar detail-app-bar"><a class="brand" href="/" aria-label="AJob home"><span class="brand-mark" aria-hidden="true"><span class="brand-glyph">A</span><span class="brand-spark">✦</span></span><span class="brand-lockup"><span class="brand-name">A<span>Job</span></span><span class="brand-tagline">AI career agent</span></span></a><div class="system-state"><span class="system-dot" aria-hidden="true"></span>Private workspace</div></header>
+    <header class="app-bar detail-app-bar"><a class="brand" href="/" aria-label="AJob home"><span class="brand-mark" aria-hidden="true"><span class="brand-glyph">A</span><span class="brand-spark">✦</span></span><span class="brand-lockup"><span class="brand-name">A<span>Job</span></span><span class="brand-tagline">AI career agent</span></span></a><div class="system-state"><span class="system-dot" aria-hidden="true"></span>{% if desktop_apply_preview %}Synthetic preview{% else %}Private workspace{% endif %}</div></header>
     <a class="back-link" href="/">{% if desktop_triage %}<svg class="detail-back-chevron" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 10H5m4.2-4.2L5 10l4.2 4.2"/></svg>{% else %}<span class="back-link__icon" aria-hidden="true">←</span>{% endif %}<span>All opportunities</span></a>
     <section class="detail-hero detail-hero--v3" id="job-content" tabindex="-1" aria-labelledby="job-title">
       <div class="detail-company-mark"><img src="{{ url_for('static', path='logos/' ~ company_logos.get(job.company|lower, 'company-generic.svg')) }}" alt="" aria-hidden="true"></div>
@@ -37,14 +38,16 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="expected_status" value="{{ job.status }}">
         <div class="detail-stage-group" role="group" aria-label="Application status">
-        {% for stage,label in triage_labels.items() %}
+        {% for stage,label in triage_labels.items() if not desktop_apply_preview or stage != 'applied' %}
           <button class="detail-stage-button" type="submit" name="status" value="{{ stage }}" aria-pressed="{{ 'true' if stage == triage_stage else 'false' }}"{% if stage == triage_stage %} disabled{% endif %}>{{ label }}</button>
         {% endfor %}
         </div>
       </form><p class="desktop-status-error" role="alert" hidden></p>
+      {% if desktop_apply_preview %}{% include "_desktop_apply_button.html" %}{% endif %}
       {% else %}<form class="status-form" method="post" action="/jobs/{{ job.id }}/status"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label>Application status{% if desktop_triage %}<input type="hidden" name="expected_status" value="{{ job.status }}"><select name="status" required>{% if not triage_stage %}<option value="" selected disabled>Choose status</option>{% endif %}{% for stage,label in triage_labels.items() %}<option value="{{ stage }}" {% if stage == triage_stage %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>{% else %}<select name="status">{% for item in statuses %}<option value="{{ item }}" {% if item == job.status %}selected{% endif %}>{{ item|status_label }}</option>{% endfor %}</select>{% endif %}</label><button type="submit">Save status</button></form>{% endif %}</div>
       {% if updated and not desktop_triage %}<p class="notice job-detail-updated" role="status">Job status updated.</p>{% endif %}
     </section>
+    {% if desktop_apply_record %}{% include "_desktop_apply_progress.html" %}{% endif %}
     {% if desktop_triage %}<div class="desktop-posting-sections">
   {% if job.description %}
   <section class="content-section desktop-posting-section">
@@ -102,5 +105,6 @@
   </main>
   <script src="{{ url_for('static', path='ui.js') }}?v=20261015-1" defer></script>
 {% if desktop_triage %}{% include '_desktop_status_toast.html' %}{% endif %}
+{% if desktop_apply_preview %}{% include "_desktop_apply_dialog.html" %}{% endif %}
 </body>
 </html>

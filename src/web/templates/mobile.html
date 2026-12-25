@@ -18,7 +18,7 @@
 <nav class="views{% if shared_triage %} views--shared{% endif %}" aria-label="Job views" data-job-views>
   {% set tabs = stage_labels.items() if shared_triage else [('matches','Matches'),('possible','Possible'),('all','All discoveries')] %}
   {% for key,label in tabs %}
-  <a class="view-tab" data-drop-view="{{ key }}" href="/?{{ {'view':key,'q':q,'company':company,'location':location,'status':status}|urlencode }}"{% if view == key %} aria-current="page"{% endif %}>{{ label }}</a>
+  <a class="view-tab"{% if not mobile_apply_preview or key != 'applied' %} data-drop-view="{{ key }}"{% endif %} href="/?{{ {'view':key,'q':q,'company':company,'location':location,'status':status}|urlencode }}"{% if view == key %} aria-current="page"{% endif %}>{{ label }}</a>
   {% endfor %}
 </nav>
 <form action="/" method="get" class="filter-card" aria-label="Filter jobs">
@@ -82,6 +82,7 @@
           {% if shared_triage %}<a class="job-quick job-quick-people card-badge-people" href="{{ linkedin_people_url(job) }}" rel="noopener noreferrer" aria-label="Find People on LinkedIn" title="Find People on LinkedIn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m2-14a3 3 0 0 1 0 6m1 2a4 4 0 0 1 3 4v2"/></svg></a>{% endif %}
           <span class="chip stage-chip{% if shared_triage %} card-corner-stage{% endif %}{% if job.status == 'new' %} new-chip{% endif %}" aria-label="{{ full_label }}" title="{{ full_label }}">{{ {'matches':'Relevant', 'possible':'Needs Review'}.get(stage, full_label) }}</span>
           {% if score is not none %}<span class="chip score-chip job-extra-chip">{{ score }}/100 fit</span>{% endif %}
+          {% if mobile_apply_preview and mobile_apply_records.get(job.id) %}<span class="chip mobile-apply-progress">Stage {{ mobile_apply_records[job.id].stage }}</span>{% endif %}
         </div>
         {% if not shared_triage %}
         <div class="job-quick-actions">
@@ -92,6 +93,7 @@
         {% endif %}
       </div>
       {% if shared_triage %}
+      {% if mobile_apply_preview %}{% include "_mobile_apply_button.html" %}{% endif %}
       <div class="card-footer-actions">
         <div class="card-footer-start">
           {% if official %}<a class="job-quick job-quick-official" href="{{ official }}" rel="noopener noreferrer" aria-label="Open original posting"><span>Job post</span></a>{% endif %}
