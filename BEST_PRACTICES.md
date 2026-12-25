@@ -728,3 +728,8 @@ reusable lesson appears.
   real timeout and interaction fixtures; preserve those waits and test cases.
   Require every explicit completion proof and verify the union of collected node
   IDs with zero overlap before measuring hosted wall time again.
+
+- A PDF-only master must not be silently rebuilt from extracted text. Bind a
+  locally reviewed complete-fact group to the exact source digest and validate
+  PDF operands, links, independent line geometry and full raster outside the
+  approved text regions. Geometry alone cannot establish semantic context.

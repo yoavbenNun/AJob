@@ -59,7 +59,15 @@ def main() -> int:
               if desktop and desktop.is_absolute() and (desktop / "data").is_dir()
               and os.environ.get("AJOB_MOBILE_DATABASE_URL") else None)
     notes = shared.with_name("personal_notes.db") if shared else None
-    uvicorn.run(create_mobile_app(jobs, access, profile=profile, status_writer=jobs.postgres_status_writer(),
+    status_writer = jobs.postgres_status_writer()
+    real_apply = None
+    if os.environ.get("AJOB_REAL_APPLY") == "1" and status_writer is not None:
+        from src.applications.configured_apply import compose_real_apply
+        real_apply = compose_real_apply(enabled=True,
+            resume_directory=os.environ.get("AJOB_MOBILE_DESKTOP_RESUME_DIRECTORY"),
+            read_canonical_job=jobs.get_current, compare_and_set=status_writer)
+    uvicorn.run(create_mobile_app(jobs, access, profile=profile, status_writer=status_writer,
+                                 real_apply=real_apply,
                                  manual_views_path=views if views and views.is_file() else None,
                                  shared_triage_path=shared,
                                  notes_path=notes if notes and notes.is_file() else None,
