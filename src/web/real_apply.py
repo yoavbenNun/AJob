@@ -14,11 +14,12 @@ _STATES = {"new", "reviewed", "applied"}
 
 
 class RealApplyAdapter:
-    def __init__(self, store, *, read_job, compare_and_set, render, enabled=False, snapshot_from_job=None):
+    def __init__(self, store, *, read_job, compare_and_set, render, enabled=False, snapshot_from_job=None, available=True):
         if enabled is not True:
             raise ValueError("Explicit real Apply activation required")
         self.store, self.read_job, self.compare_and_set, self.render = store, read_job, compare_and_set, render
         self.snapshot_from_job = snapshot_from_job
+        self.available = available is True
 
     def _job(self, job_id):
         if isinstance(job_id, bool) or not isinstance(job_id, int) or not 0 < job_id < 10**18:
@@ -43,7 +44,7 @@ class RealApplyAdapter:
         return snapshot
 
     def can_apply(self, job):
-        if job.status not in {"new", "reviewed"}:
+        if not self.available or job.status not in {"new", "reviewed"}:
             return False
         try:
             return self.store.can_apply(self._view_snapshot(job))
@@ -87,6 +88,9 @@ class RealApplyAdapter:
             return False
 
     def perform(self, job_id, action, fields):
+        if not self.available and action in {'generate', 'confirm'}:
+            from src.applications.shared_apply import Unavailable
+            raise Unavailable('Real Apply setup is unavailable.')
         job = self._job(job_id)
         if job.status != fields["expected_status"] and not (action == "confirm" and job.status == "applied" and fields["expected_status"] in {"new", "reviewed"}):
             raise ValueError("Job changed")
@@ -202,4 +206,3 @@ def routes(adapter, *, origin, token):
 
     return [Route("/jobs/{job_id:int}/apply/" + action, post, methods=["POST"])
             for action in expected] + [Route("/jobs/{job_id:int}/apply/pdf/{artifact_id}", download, methods=["GET"])]
-

@@ -105,12 +105,15 @@ def create_app(
     source_health_postgres=None,
     desktop_apply_preview=None,
     real_apply=None,
+    enable_configured_apply: bool = False,
 ) -> FastAPI:
     """Create a local dashboard backed by the configured job repository."""
     if source_health_path is None and cloud_services is None:
         source_health_path = os.environ.get("AJOB_SOURCE_HEALTH_PATH")
     from src.web.local_https_jobs import LocalHttpsJobRepository
     from src.web.real_apply import RealApplyAdapter
+    if enable_configured_apply and (real_apply is not None or cloud_services is not None or desktop_apply_preview is not None):
+        raise ValueError('Configured Apply is local-only and mutually exclusive with explicit preview/injection')
     if real_apply is not None and (not isinstance(real_apply, RealApplyAdapter) or cloud_services is not None or desktop_apply_preview is not None):
         raise ValueError("Real Apply is local-only and mutually exclusive with preview")
     if desktop_apply_preview is not None:
@@ -130,6 +133,23 @@ def create_app(
         repository = LocalHttpsJobRepository.from_env()
     else:
         repository = cloud_services.jobs if cloud_services else create_job_repository(database_path)
+    if enable_configured_apply:
+        # Keep a canonical reference before installing the manual-import overlay.
+        if isinstance(repository, (LocalHttpsJobRepository, PostgresJobRepository)):
+            from src.applications.configured_apply import compose_real_apply
+            canonical = repository
+
+            def configured_cas(job_id, target, expected):
+                return canonical.update_status(job_id, target, expected_status=expected) is not None
+
+            real_apply = compose_real_apply(enabled=True, resume_directory=resume_directory,
+                read_canonical_job=canonical.get_by_id, compare_and_set=configured_cas)
+        else:
+            # No unsupported fallback or production SQLite Apply writer.
+            def unavailable(_):
+                raise ValueError("Real Apply requires the authoritative job repository")
+            real_apply = RealApplyAdapter(None, read_job=lambda _: None,
+                compare_and_set=lambda *_: False, render=unavailable, enabled=True, available=False)
     if isinstance(repository, PostgresJobRepository):
         repository.verify_schema()
         if cloud_services is None and source_health_postgres is None and os.environ.get(POSTGRES_OPT_IN) == "1":
@@ -273,6 +293,7 @@ def create_app(
             "storage": storage,
             "started_at": app_started_at.isoformat(),
             "strict_student_feed": strict_student,
+            **({"real_apply_ready": real_apply.available} if real_apply is not None else {}),
         }
 
     def private_dashboard_views():
@@ -1769,7 +1790,8 @@ def __getattr__(name):
     # databases or inspect resumes. Preserve the desktop Uvicorn app target.
     if name == "app":
         instance = create_app(
-            resume_directory=os.getenv("RESUME_DIRECTORY"), strict_student_default=True
+            resume_directory=os.getenv("RESUME_DIRECTORY"), strict_student_default=True,
+            enable_configured_apply=os.getenv("AJOB_REAL_APPLY") == "1"
         )
         globals()[name] = instance
         return instance

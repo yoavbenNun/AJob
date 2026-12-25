@@ -1,3 +1,5 @@
 {% if mobile_apply_workflow and mobile_apply_workflow.can_apply(job) %}
 <div class="mobile-apply-action"><button type="button" class="primary-button mobile-apply-open" data-mobile-apply-open data-job-id="{{ job.id }}" data-job-title="{{ job.title }}" data-company="{{ job.company }}" data-expected-status="{{ job.status }}" data-csrf="{{ mobile_apply_tokens[job.id] }}" aria-haspopup="dialog">Apply<span aria-hidden="true">→</span></button></div>
+{% elif real_apply and not mobile_apply_workflow.available and job.status in ('new','reviewed') %}
+<div class="mobile-apply-action"><button class="secondary-button mobile-apply-open" type="button" disabled title="The approved local Apply setup is unavailable">Apply unavailable</button></div>
 {% endif %}

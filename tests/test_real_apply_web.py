@@ -153,4 +153,3 @@ def test_invalid_origin_csrf_owner_and_old_routes(apps):
 def test_factory_requires_explicit_activation():
     with pytest.raises(ValueError):
         RealApplyAdapter(None,read_job=None,compare_and_set=None,render=None)
-
