@@ -14,10 +14,11 @@ _STATES = {"new", "reviewed", "applied"}
 
 
 class RealApplyAdapter:
-    def __init__(self, store, *, read_job, compare_and_set, render, enabled=False):
+    def __init__(self, store, *, read_job, compare_and_set, render, enabled=False, snapshot_from_job=None):
         if enabled is not True:
             raise ValueError("Explicit real Apply activation required")
         self.store, self.read_job, self.compare_and_set, self.render = store, read_job, compare_and_set, render
+        self.snapshot_from_job = snapshot_from_job
 
     def _job(self, job_id):
         if isinstance(job_id, bool) or not isinstance(job_id, int) or not 0 < job_id < 10**18:
@@ -34,16 +35,28 @@ class RealApplyAdapter:
         except Exception:
             return False
 
+    def _view_snapshot(self, job):
+        # Job is server-sourced. No extra remote reads on each rendered card.
+        snapshot = self.snapshot_from_job(job) if self.snapshot_from_job is not None else self._job(job.id)
+        if snapshot.job_id != job.id or snapshot.url != job.job_url or snapshot.source != job.source:
+            raise ValueError("Job unavailable")
+        return snapshot
+
     def can_apply(self, job):
+        if job.status not in {"new", "reviewed"}:
+            return False
         try:
-            return self.supports(job) and self.store.can_apply(self._job(job.id))
+            return self.store.can_apply(self._view_snapshot(job))
         except Exception:
             return False
 
     def latest(self, job):
-        if not self.supports(job):
+        if job.status != "applied":
             return None
-        record = self.store.latest(self._job(job.id))
+        try:
+            record = self.store.latest(self._view_snapshot(job))
+        except Exception:
+            return None
         if record is None:
             return None
         result = {key: getattr(record, key) for key in
@@ -60,8 +73,18 @@ class RealApplyAdapter:
         canonical = self._job(job.id)
         if canonical.status != job.status or canonical.url != job.job_url or canonical.source != job.source:
             return False
-        return self.store.legacy_transition(canonical, target,
-            read_job=self.read_job, compare_and_set=self.compare_and_set)
+        try:
+            return self.store.legacy_transition(canonical, target,
+                read_job=self.read_job, compare_and_set=self.compare_and_set)
+        except Exception as exc:
+            try:
+                from src.applications.shared_apply import Conflict
+                if isinstance(exc, Conflict):
+                    return False
+            except ImportError:
+                pass
+            # Generic unavailable error, never propagate private diagnostic details.
+            return False
 
     def perform(self, job_id, action, fields):
         job = self._job(job_id)
