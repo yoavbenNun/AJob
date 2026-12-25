@@ -286,3 +286,12 @@ def test_http_error_is_not_a_provable_no_call(ledger):
         provider(ledger, lambda outgoing: httpx.Response(401)).suggest_order(req())
     assert not isinstance(error.value, OrderingNotStarted)
     assert ledger.reserved_micros() == RESERVATION_MICROS
+
+@pytest.mark.skipif(module.os.name != "nt", reason="Windows Known Folder metadata only")
+def test_windows_budget_path_ignores_injected_environment(monkeypatch):
+    # No file access: ask the Windows shell for its canonical folder metadata.
+    canonical = module.windows_budget_path()
+    monkeypatch.setenv("LOCALAPPDATA", r"Z:\synthetic-override")
+    assert module.windows_budget_path() == canonical
+    assert canonical.name == "openai-budget.sqlite3"
+    assert canonical.parent.name == "AJobApplyPrivate"

@@ -17,6 +17,7 @@ import sqlite3
 import stat
 import time
 from typing import Callable
+from uuid import UUID
 
 import httpx
 
@@ -134,13 +135,33 @@ def _windows_private_acl(path: Path) -> None:
 
 
 def windows_budget_path() -> Path:
-    """Canonical production ledger location; no creation or network."""
+    """Resolve the actual current-user Windows Known Folder; no OS env trust."""
     if os.name != "nt":
         raise OrderingUnavailable("The Apply budget requires Windows.")
-    value = os.environ.get("LOCALAPPDATA")
-    if not value:
-        raise OrderingUnavailable("Windows private application directory is unavailable.")
-    return Path(value) / "AJobApplyPrivate" / "openai-budget.sqlite3"
+    shell = ctypes.WinDLL("shell32", use_last_error=True)
+    ole = ctypes.WinDLL("ole32", use_last_error=True)
+    get = shell.SHGetKnownFolderPath
+    get.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.HANDLE,
+                    ctypes.POINTER(ctypes.c_void_p)]
+    get.restype = ctypes.c_long
+    free = ole.CoTaskMemFree
+    free.argtypes = [ctypes.c_void_p]
+    free.restype = None
+    # FOLDERID_LocalAppData, the same current-user folder as composition/setup.
+    folder = (ctypes.c_ubyte * 16).from_buffer_copy(
+        UUID("F1B32785-6FBA-4FCF-9D55-7B8E7F157091").bytes_le)
+    ptr = ctypes.c_void_p()
+    try:
+        if get(ctypes.byref(folder), 0, None, ctypes.byref(ptr)) != 0 or not ptr.value:
+            raise OrderingUnavailable("Windows private application directory is unavailable.")
+        path = Path(ctypes.wstring_at(ptr))
+        if not path.is_absolute() or str(path).startswith(("\\\\", "//")):
+            raise OrderingUnavailable("Windows private application directory is invalid.")
+        return path / "AJobApplyPrivate" / "openai-budget.sqlite3"
+    finally:
+        if ptr.value:
+            free(ptr)
+
 
 
 def _private_path(path: Path, *, exists: bool = True) -> None:
