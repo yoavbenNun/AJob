@@ -71,6 +71,10 @@
       method: "POST", credentials: "same-origin", headers: {Accept: "application/json"}, body
     });
     if (!response.ok) {
+      if (real && response.status === 409) {
+        const failure = await response.json().catch(() => ({}));
+        if (failure.error === "pending_operation") throw new Error("The operation is pending. Do not retry with a new request; check the application record.");
+      }
       if (response.status === 409) throw new Error("Job or artifact changed. Refresh and try again.");
       throw new Error("Could not complete the Apply action. Try again.");
     }

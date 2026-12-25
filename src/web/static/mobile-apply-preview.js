@@ -48,6 +48,10 @@
       headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
       body: new URLSearchParams(body)
     });
+    if (!response.ok && real && response.status === 409) {
+      const failure = await response.json().catch(() => ({}));
+      if (failure.error === "pending_operation") throw new Error("The operation is pending. Do not retry with a new request; check the application record.");
+    }
     if (!response.ok) throw new Error(response.status === 409 ? "Job or artifact changed. Refresh and try again." : "Could not complete the Apply action.");
     return response.json();
   }

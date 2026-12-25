@@ -125,7 +125,7 @@ def _error(exc):
     try:
         from src.applications.shared_apply import Conflict, Pending, Unavailable
         if isinstance(exc, Pending):
-            return JSONResponse({"error": "pending_confirmation"}, status_code=409)
+            return JSONResponse({"error": "pending_operation"}, status_code=409)
         if isinstance(exc, Conflict):
             return JSONResponse({"error": "job_or_artifact_changed"}, status_code=409)
         if isinstance(exc, Unavailable):
