@@ -9,7 +9,7 @@ import pytest
 from src.resume import openai_ordering as module
 from src.resume.openai_ordering import (
     BUDGET_MICROS, BudgetLedger, ENDPOINT, MAX_OUTPUT_TOKENS, MODEL,
-    OpenAIOrderingProvider, OrderingUnavailable, RESERVATION_MICROS,
+    OpenAIOrderingProvider, OrderingNotStarted, OrderingUnavailable, RESERVATION_MICROS,
 )
 from src.resume.evidence_tailoring import EvidenceSlot, Topic, prepare_ordering, suggest_ordering
 
@@ -115,7 +115,7 @@ def test_bad_input_never_reads_key_or_reserves_or_calls(ledger, modify):
     def forbidden(*args):
         pytest.fail("External request or key read")
     p = provider(ledger, forbidden, credential=forbidden)
-    with pytest.raises(OrderingUnavailable):
+    with pytest.raises(OrderingNotStarted):
         p.suggest_order(request)
     assert ledger.reserved_micros() == 0
 
@@ -125,7 +125,7 @@ def test_disabled_and_missing_credential_no_reservation(ledger):
         pytest.fail("External request or key read")
     with pytest.raises(PermissionError):
         provider(ledger, forbidden, enabled=False, credential=forbidden).suggest_order(req())
-    with pytest.raises(OrderingUnavailable):
+    with pytest.raises(OrderingNotStarted):
         provider(ledger, forbidden, credential=lambda: "wrong").suggest_order(req())
     assert ledger.reserved_micros() == 0
 
@@ -151,6 +151,7 @@ def test_timeout_retains_reservation_no_retry(ledger):
     with pytest.raises(OrderingUnavailable) as exc:
         provider(ledger, handler).suggest_order(req())
     assert "raw trace" not in str(exc.value)
+    assert not isinstance(exc.value, OrderingNotStarted)
     assert len(calls) == 1 and ledger.reserved_micros() == RESERVATION_MICROS
 
 
@@ -263,3 +264,25 @@ def test_default_transport_disallows_environment_ca_overrides(ledger, monkeypatc
     p = OpenAIOrderingProvider(ledger, enabled=True, credential=lambda: SYNTHETIC_KEY)
     assert p.suggest_order(request)["ordered_fact_ids"] == ["f1", "f0"]
     assert created == [{"retries": 0, "verify": True, "trust_env": False}]
+
+
+def test_missing_key_and_exhausted_budget_are_provably_not_started(ledger):
+    def forbidden(*args):
+        pytest.fail("HTTP request must not be made")
+    def missing():
+        raise OrderingUnavailable("Missing credential")
+    with pytest.raises(OrderingNotStarted):
+        provider(ledger, forbidden, credential=missing).suggest_order(req())
+    assert ledger.reserved_micros() == 0
+    for _ in range(BUDGET_MICROS // RESERVATION_MICROS):
+        ledger.reserve(token_hex(16))
+    with pytest.raises(OrderingNotStarted, match="exhausted"):
+        provider(ledger, forbidden).suggest_order(req())
+    assert ledger.reserved_micros() == 34 * RESERVATION_MICROS
+
+
+def test_http_error_is_not_a_provable_no_call(ledger):
+    with pytest.raises(OrderingUnavailable) as error:
+        provider(ledger, lambda outgoing: httpx.Response(401)).suggest_order(req())
+    assert not isinstance(error.value, OrderingNotStarted)
+    assert ledger.reserved_micros() == RESERVATION_MICROS

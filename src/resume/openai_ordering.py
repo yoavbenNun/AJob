@@ -46,6 +46,10 @@ class OrderingUnavailable(RuntimeError):
     """Fixed safe message, no raw response/request/secret in exception text."""
 
 
+class OrderingNotStarted(OrderingUnavailable):
+    """No HTTP model request was attempted. A later explicit retry is safe."""
+
+
 def _windows_private_acl(path: Path) -> None:
     """Only current Windows user and SYSTEM may have access to this object."""
     adv = ctypes.WinDLL("advapi32", use_last_error=True)
@@ -427,15 +431,21 @@ class OpenAIOrderingProvider:
     def suggest_order(self, request: dict) -> object:
         if not self._enabled:
             raise PermissionError("OpenAI Apply provider is disabled.")
-        request = _validated_request(request)
-        body = _body(request)
         try:
-            key = self._credential()
-        except Exception:
-            raise OrderingUnavailable("Apply API credential is unavailable.") from None
-        if type(key) is not str or not re.fullmatch(r"sk-[A-Za-z0-9_-]{16,500}", key):
-            raise OrderingUnavailable("Apply API credential is invalid.")
-        self._ledger.reserve(request["request_id"])
+            request = _validated_request(request)
+            body = _body(request)
+            try:
+                key = self._credential()
+            except Exception:
+                raise OrderingUnavailable("Apply API credential is unavailable.") from None
+            if type(key) is not str or not re.fullmatch(r"sk-[A-Za-z0-9_-]{16,500}", key):
+                raise OrderingUnavailable("Apply API credential is invalid.")
+            self._ledger.reserve(request["request_id"])
+        except OrderingUnavailable as error:
+            # Everything above precedes client creation and HTTP transmission.
+            # The reservation may conservatively remain even if a local
+            # commit error occurred, but no paid request could have happened.
+            raise OrderingNotStarted(str(error)) from None
         # One request only. No environment proxy, redirect, SDK retry, tool,
         # upload, response-chain, model fallback, premium tier or cached write.
         try:
