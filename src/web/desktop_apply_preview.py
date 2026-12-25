@@ -70,7 +70,8 @@ def _token(value):
 class DesktopApplyPreview:
     """All application artifacts and status updates stay inside this demo DB."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, focused_workspace: bool = False):
+        self.focused_workspace = focused_workspace
         # Refuse to adopt an existing directory or database. Production callers
         # have no environment switch to activate this feature accidentally.
         self.root = root.resolve()
@@ -90,23 +91,79 @@ class DesktopApplyPreview:
                 FOREIGN KEY(job_id) REFERENCES job_postings(id))""")
             db.execute("""CREATE UNIQUE INDEX preview_one_confirmed_application
                 ON preview_application_artifacts(job_id) WHERE confirmed_at IS NOT NULL""")
-        self.job_ids = tuple(self.repository.save(JobPosting(
-            title, "Example Robotics", "Tel Aviv, Israel", DEMO_URL_PREFIX + slug,
-            description="Synthetic student role for isolated interface testing.",
-            requirements="Sample Python and verification coursework; no actual employment.",
-            source=DEMO_SOURCE, is_relevant=True, status=stage,
-        )) for slug, title, stage in (
-            ("verification", "Verification Student", "new"),
-            ("platform", "Platform Engineering Student", "new"),
-            ("test", "Software Test Student", "reviewed"),
-        ))
+        if focused_workspace:
+            # An explicitly fictional workspace with varied evidence. Scores are
+            # calculated from an in-memory fictional profile, not invented or
+            # read from the owner's active CV.
+            from src.resume.resume_parser import parse_resume_text
+            self.demo_profile = parse_resume_text(
+                "Demo Candidate\nTel Aviv, Israel\nEducation\n"
+                "B.Sc. Software Engineering, currently studying\n"
+                "Skills\nPython, C++, REST APIs, Git, Linux, SQL, Unit Testing\n"
+                "Projects\nBuilt Python REST APIs and automated tests; C++ systems project.",
+                source_path="<fictional focused preview>",
+            )
+            fixtures = (
+                ("research", "Systems Research Assistant", "Example Systems", "Haifa, Israel",
+                 "Explore distributed software tools and document experiments.",
+                 "Research experience preferred.", "new", None),
+                ("reviewed", "Software Test Student", "Example Robotics", "Netanya, Israel",
+                 "Build automated test suites for software releases.",
+                 "Currently pursuing a software degree. Python and Git. 20 hours per week.", "reviewed", None),
+                ("relevant", "Platform Engineering Student", "Demo Platform", "Ramat Gan, Israel",
+                 "Develop Python tooling and APIs on a Linux platform.",
+                 "Currently pursuing a software degree. Python, REST APIs and Linux. 20 hours per week.", "new", "relevant"),
+                ("fieldstone", "Verification Student", "Fieldstone Tech", "Rehovot, Israel",
+                 "Validate software components and develop verification scripts.",
+                 "Software-related degree. Python and C++. Confirm ongoing studies and availability.", "new", "possible"),
+                ("orbit", "Embedded Software Intern", "Orbit Logic", "Herzliya, Israel",
+                 "Develop and test embedded C++ software and debugging tools.",
+                 "Currently pursuing a related B.Sc. C++, Linux and debugging. Working hours not specified.", "new", "possible"),
+                ("novabyte", "Software Engineering Student", "NovaByte Labs", "Tel Aviv, Israel",
+                 "Build and test software features in a part-time student role. Work on APIs, internal tooling and automated test coverage.",
+                 "Currently pursuing a software-related B.Sc.\nPython or C++ programming experience.\nFamiliarity with REST APIs and Git.\nAvailability for 20 hours per week.\nConfirm remaining study duration.", "new", "possible"),
+            )
+        else:
+            fixtures = tuple((slug, title, "Example Robotics", "Tel Aviv, Israel",
+                              "Synthetic student role for isolated interface testing.",
+                              "Sample Python and verification coursework; no actual employment.", stage, bucket)
+                             for slug, title, stage, bucket in (
+                                 ("verification", "Verification Student", "new", "relevant"),
+                                 ("platform", "Platform Engineering Student", "new", "possible"),
+                                 ("test", "Software Test Student", "reviewed", None),
+                             ))
+        ids = []
+        choices = []
+        for slug, title, company, location, description, requirements, status, bucket in fixtures:
+            job_id = self.repository.save(JobPosting(
+                title, company, location, DEMO_URL_PREFIX + slug,
+                description=description, requirements=requirements, source=DEMO_SOURCE,
+                is_relevant=True, status=status,
+            ))
+            ids.append(job_id)
+            if bucket:
+                choices.append((job_id, bucket))
+        self.job_ids = tuple(ids)
         # Seed the familiar desktop buckets independently of environment flags.
         with closing(sqlite3.connect(self.root / "desktop_job_triage.db")) as db, db:
             db.execute("""CREATE TABLE desktop_triage (
                  job_id INTEGER PRIMARY KEY, stage TEXT NOT NULL CHECK(stage IN ('relevant','possible')),
                  phone_stage TEXT)""")
-            db.executemany("INSERT INTO desktop_triage VALUES(?, ?, NULL)",
-                           ((self.job_ids[0], "relevant"), (self.job_ids[1], "possible")))
+            db.executemany("INSERT INTO desktop_triage VALUES(?, ?, NULL)", choices)
+
+    def focused_review_reason(self, job):
+        # These are known uncertainties in the fictional posting fixtures.
+        return {
+            DEMO_URL_PREFIX + 'novabyte': 'Confirm the remaining study duration required by the employer.',
+            DEMO_URL_PREFIX + 'orbit': 'The posting does not state working hours; confirm compatibility with studies.',
+            DEMO_URL_PREFIX + 'fieldstone': 'Confirm current enrollment and availability alongside studies.',
+        }.get(job.job_url, 'Review eligibility and working hours before applying.')
+
+    def focused_match(self, job):
+        if not self.focused_workspace or not self.supports(job):
+            return None
+        from src.matching.resume_matcher import match_resume_to_job
+        return match_resume_to_job(self.demo_profile, job)
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5)
@@ -287,10 +344,10 @@ class DesktopApplyPreview:
             return self.download(job_id, artifact_id)
 
 
-def create_preview_app(root: Path):
+def create_preview_app(root: Path, *, focused_workspace: bool = False):
     """Use a new scratch directory, never any installed AJob configuration."""
     from src.web.app import create_app
-    preview = DesktopApplyPreview(root)
+    preview = DesktopApplyPreview(root, focused_workspace=focused_workspace)
     return create_app(preview.database_path, outreach_database_path=preview.root / "outreach.db",
                       application_database_path=preview.root / "applications.db",
                       personal_notes_database_path=preview.root / "notes.db",

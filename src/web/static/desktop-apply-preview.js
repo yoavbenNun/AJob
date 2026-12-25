@@ -1,7 +1,9 @@
 (() => {
   "use strict";
-  const progress = document.querySelector("[data-apply-progress]");
-  if (progress) {
+  function bindProgress() {
+    const progress = document.querySelector("[data-apply-progress]");
+    if (!progress || progress.dataset.bound === "yes") return;
+    progress.dataset.bound = "yes";
     const pending = Array.from(progress.querySelectorAll("[data-milestone]:not(:disabled)"));
     const notice = progress.querySelector(".desktop-apply-progress-message");
     let saving = false;
@@ -23,7 +25,9 @@
             : "Could not record the milestone. Try again.");
           const result = await response.json();
           if (result.recorded !== box.dataset.milestone) throw new Error("Unexpected record response.");
-          window.location.reload();
+          if (document.querySelector("[data-focused-workspace]")) {
+            document.dispatchEvent(new CustomEvent("ajob:focused-milestone", {detail:{jobId:progress.dataset.jobId}}));
+          } else window.location.reload();
         } catch (error) {
           box.checked = false;
           pending.forEach(item => { item.disabled = false; });
@@ -33,6 +37,8 @@
       });
     });
   }
+  bindProgress();
+  document.addEventListener("ajob:focused-render", bindProgress);
   const dialog = document.querySelector(".desktop-apply-dialog");
   if (!dialog) return;
   const form = dialog.querySelector("form");
@@ -71,17 +77,17 @@
     }
     return response.json();
   }
-  document.querySelectorAll("[data-desktop-apply-open]").forEach(button => {
-    button.addEventListener("click", () => {
-      serial++;
-      selected = {...button.dataset};
-      busy = false;
-      form.reset();
-      dialog.querySelector(".desktop-apply-job").textContent = selected.jobTitle;
-      invalidate();
-      dialog.showModal();
-      contact.focus();
-    });
+  document.addEventListener("click", event => {
+    const button = event.target.closest("[data-desktop-apply-open]");
+    if (!button || dialog.open) return;
+    serial++;
+    selected = {...button.dataset};
+    busy = false;
+    form.reset();
+    dialog.querySelector(".desktop-apply-job").textContent = selected.jobTitle;
+    invalidate();
+    dialog.showModal();
+    contact.focus();
   });
   dialog.querySelector("[data-apply-cancel]").addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => { serial++; busy = false; invalidate(); });
@@ -115,7 +121,15 @@
       const result = await post("confirm", fields({artifact_id: artifact, message_sent: "yes"}));
       if (request !== serial || !dialog.open) return;
       if (result.status !== "applied") throw new Error("Could not verify the recorded status.");
-      window.location.assign(`/jobs/${encodeURIComponent(selected.jobId)}`);
+      if (document.querySelector("[data-focused-workspace]")) {
+        const jobId = selected.jobId;
+        // Reset controls before close invalidates this request's serial.
+        busy = false;
+        contact.readOnly = false;
+        dialog.querySelector("[data-apply-cancel]").disabled = false;
+        dialog.close();
+        document.dispatchEvent(new CustomEvent("ajob:focused-applied", {detail:{jobId}}));
+      } else window.location.assign(`/jobs/${encodeURIComponent(selected.jobId)}`);
     } catch (error) { if (request === serial) message.textContent = error.message; }
     finally { if (request === serial) { busy = false; contact.readOnly = false;
       dialog.querySelector("[data-apply-cancel]").disabled = false; update(); } }
