@@ -42,6 +42,8 @@ _VIEW_PATH = re.compile(r"/jobs/[1-9][0-9]{0,17}/view", re.ASCII)
 _NOTE_PATH = re.compile(r"/jobs/[1-9][0-9]{0,17}/personal-note", re.ASCII)
 _STATUS_FORM_BYTES = 512
 _PREVIEW_APPLY_PATH = re.compile(r"/jobs/[1-9][0-9]{0,17}/apply-preview/(generate|confirm|milestone)", re.ASCII)
+_REAL_APPLY_PATH = re.compile(r"/jobs/[1-9][0-9]{0,17}/apply/(generate|confirm|milestone)", re.ASCII)
+_REAL_PDF_PATH = re.compile(r"/jobs/[1-9][0-9]{0,17}/apply/pdf/[0-9a-f]{32}", re.ASCII)
 _PREVIEW_PDF_PATH = re.compile(r"/jobs/[1-9][0-9]{0,17}/apply-preview/pdf/[0-9a-f]{32}", re.ASCII)
 _PREVIEW_ASSETS = {"/mobile-apply-preview.css": ("mobile-apply-preview.css", "text/css"),
                    "/mobile-apply-preview.js": ("mobile-apply-preview.js", "application/javascript")}
@@ -84,7 +86,7 @@ class _Boundary:
     """Trust only the direct loopback peer and Tailscale Serve's sanitized identity."""
 
     def __init__(self, app, access, *, status_enabled=False, manual_views_enabled=False, notes_enabled=False,
-                 add_job_enabled=False, apply_preview_enabled=False):
+                 add_job_enabled=False, apply_preview_enabled=False, real_apply_enabled=False):
         self.app = app
         self.host = access.host.encode("ascii")
         self.login = access.owner_login.encode("ascii")
@@ -93,6 +95,7 @@ class _Boundary:
         self.notes_enabled = notes_enabled
         self.add_job_enabled = add_job_enabled
         self.apply_preview_enabled = apply_preview_enabled
+        self.real_apply_enabled = real_apply_enabled
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
@@ -128,14 +131,16 @@ class _Boundary:
         add_job_path = self.add_job_enabled and path == "/jobs/import"
         preview_post = self.apply_preview_enabled and _PREVIEW_APPLY_PATH.fullmatch(path)
         preview_read = self.apply_preview_enabled and (_PREVIEW_PDF_PATH.fullmatch(path) or path in _PREVIEW_ASSETS)
+        real_post = self.real_apply_enabled and _REAL_APPLY_PATH.fullmatch(path)
+        real_read = self.real_apply_enabled and (_REAL_PDF_PATH.fullmatch(path) or path in _PREVIEW_ASSETS)
         if (path != "/" and path not in _ASSETS and not _JOB_PATH.fullmatch(path) and not status_path
-                and not manual_view_path and not note_path and not add_job_path and not preview_post and not preview_read):
+                and not manual_view_path and not note_path and not add_job_path and not preview_post and not preview_read and not real_post and not real_read):
             return await PlainTextResponse("Not found", status_code=404)(scope, receive, secure_send)
         # Reject alternate URL encodings rather than accidentally routing a broader path.
         canonical_path = path.encode("ascii")
         if scope.get("raw_path", canonical_path) != canonical_path:
             return await PlainTextResponse("Not found", status_code=404)(scope, receive, secure_send)
-        allowed = {"GET", "POST"} if note_path else {"POST"} if status_path or manual_view_path or add_job_path or preview_post else {"GET", "HEAD"}
+        allowed = {"GET", "POST"} if note_path else {"POST"} if status_path or manual_view_path or add_job_path or preview_post or real_post else {"GET", "HEAD"}
         if scope["method"] not in allowed:
             return await PlainTextResponse("Method not allowed", status_code=405,
                                            headers={"Allow": ", ".join(sorted(allowed))})(scope, receive, secure_send)
@@ -156,8 +161,12 @@ def _safe_employer_link(value: str) -> str:
 
 def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer=None, manual_views_path=None,
                       shared_triage_path=None, notes_path=None, source_health_path=None, source_health_postgres=None,
-                      manual_import_path=None, apply_preview=None):
+                      manual_import_path=None, apply_preview=None, real_apply=None):
     """Private receiver; notes are opt-in for the installed owner workspace."""
+    from src.web.real_apply import RealApplyAdapter
+    if real_apply is not None and (not isinstance(real_apply, RealApplyAdapter) or apply_preview is not None or status_writer is None):
+        raise ValueError("Real Apply requires owner status writer and cannot use preview")
+    workflow = real_apply or apply_preview
     if apply_preview is not None:
         # Only an explicit synthetic fixture and fixed dummy identity can use
         # this feature. No runtime environment switch or real repository path.
@@ -186,6 +195,17 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
     if manual_jobs:
         jobs = manual_jobs
         status_writer = manual_jobs.status_writer(status_writer)
+
+    if real_apply is not None:
+        legacy_writer = status_writer
+
+        def status_writer(job_id, target, expected):
+            job = jobs.get_by_id(job_id)
+            if job is None or job.status != expected or target == "applied":
+                return False
+            if not real_apply.supports(job):
+                return bool(job.source == MANUAL_JOB_SOURCE and legacy_writer(job_id, target, expected))
+            return real_apply.transition(job, target)
 
     async def add_job_post(request):
         return await import_job(request, manual_jobs, add_job_token, f"https://{access.host}")
@@ -241,7 +261,8 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
         message = f"{job_id}:{expected}".encode("ascii")
         return hmac.digest(status_key, message, "sha256").hex()
     def page(template, **values):
-        return Response(_TEMPLATES.get_template(template).render(mobile_apply_preview=apply_preview,
+        return Response(_TEMPLATES.get_template(template).render(mobile_apply_preview=apply_preview, mobile_apply_workflow=workflow,
+                                                                  real_apply=real_apply is not None,
                                                                  linkedin_people_url=linkedin_people_url,
                                                                  **values), media_type="text/html")
 
@@ -338,9 +359,9 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
                     if manual_views_enabled else {},
                     total=len(matching), profile_available=profile is not None or stage_a_enabled(),
                     mobile_apply_tokens={job.id: status_token(job.id, job.status) for job, _, _ in visible}
-                    if apply_preview is not None else {},
-                    mobile_apply_records={job.id: apply_preview.latest(job) for job, _, _ in visible}
-                    if apply_preview is not None else {},
+                    if workflow is not None else {},
+                    mobile_apply_records={job.id: workflow.latest(job) for job, _, _ in visible}
+                    if workflow is not None else {},
                     stage_a_reason=stage_a_reason if stage_a_enabled() or apply_preview is not None else None,
                     source_health=load_source_health(source_health_path, postgres=source_health_postgres),
                     view=view, location=scope, status=status, company=company, q=query,
@@ -375,8 +396,8 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
                         manual_view=legacy.get(job.id, "auto"),
                         manual_view_token=manual_view_token(job.id, job.status) if manual_views_enabled else None,
                         mobile_apply_tokens={job.id: status_token(job.id, job.status)}
-                        if apply_preview is not None else {},
-                        mobile_apply_record=apply_preview.latest(job) if apply_preview is not None else None,
+                        if workflow is not None else {},
+                        mobile_apply_record=workflow.latest(job) if workflow is not None else None,
                         status_enabled=status_enabled, statuses=JOB_STATUSES,
                         status_token=status_token(job.id, job.status) if status_enabled else None,
                         status_saved=status_enabled and request.url.query == "status=saved")
@@ -414,7 +435,7 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
         if (not re.fullmatch(r"[0-9a-f]{64}", token)
                 or not hmac.compare_digest(token, status_token(job_id, data["expected"]))):
             return PlainTextResponse("Forbidden", status_code=403)
-        if apply_preview is not None and data["status"] == "applied":
+        if workflow is not None and data["status"] == "applied":
             return PlainTextResponse("Use the Apply preview confirmation.", status_code=403)
         try:
             if shared:
@@ -461,7 +482,7 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
             return PlainTextResponse("Invalid view request", status_code=400)
         token = data["csrf_token"]
         action = data["view"]
-        if apply_preview is not None and action == "applied":
+        if workflow is not None and action == "applied":
             return PlainTextResponse("Use the Apply preview confirmation.", status_code=403)
         if shared and action == "undo-dismiss":
             if not re.fullmatch(r"[0-9]{10}:[0-9a-f]{64}", token):
@@ -546,7 +567,7 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
             return PlainTextResponse("Could not load or save the note. Please try again.", status_code=503)
         return JSONResponse({"note": note, "token": note_token(job_id, note)})
 
-    assets = {**_ASSETS, **_PREVIEW_ASSETS} if apply_preview is not None else _ASSETS
+    assets = {**_ASSETS, **_PREVIEW_ASSETS} if workflow is not None else _ASSETS
 
     def asset(request):
         path, media = assets[request.url.path]
@@ -564,7 +585,11 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
     if apply_preview is not None:
         from src.web.mobile_apply_preview import routes as preview_routes
         routes.extend(preview_routes(apply_preview, access, status_token))
+    if real_apply is not None:
+        from src.web.real_apply import routes as real_routes
+        routes.extend(real_routes(real_apply, origin=f"https://{access.host}", token=status_token))
     routes.extend(Route(path, asset) for path in assets)
     return _Boundary(Starlette(debug=False, routes=routes), access, status_enabled=status_enabled,
                      manual_views_enabled=manual_views_enabled, notes_enabled=notes is not None,
-                     add_job_enabled=bool(manual_jobs), apply_preview_enabled=apply_preview is not None)
+                     add_job_enabled=bool(manual_jobs), apply_preview_enabled=apply_preview is not None,
+                     real_apply_enabled=real_apply is not None)

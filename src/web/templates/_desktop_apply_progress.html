@@ -1,4 +1,4 @@
-<section class="desktop-apply-record" data-apply-progress data-job-id="{{ job.id }}" data-artifact-id="{{ desktop_apply_record.artifact_id }}" data-csrf="{{ csrf_token }}">
+<section class="desktop-apply-record" data-apply-progress data-apply-mode="{{ 'real' if real_apply else 'preview' }}" data-job-id="{{ job.id }}" data-artifact-id="{{ desktop_apply_record.artifact_id }}" data-csrf="{{ csrf_token }}">
   <div class="desktop-apply-record-heading">
     <h2>Application progress</h2>
     <span class="desktop-apply-stage" data-apply-stage="{{ desktop_apply_record.stage }}" aria-label="Application progress, Stage {{ desktop_apply_record.stage }}">Stage {{ desktop_apply_record.stage }}</span>
@@ -21,6 +21,6 @@
     </label>
   </fieldset>
   <p class="desktop-apply-progress-message" role="status" aria-live="polite"></p>
-  <a class="text-link" download href="/jobs/{{ job.id }}/apply-preview/pdf/{{ desktop_apply_record.artifact_id }}">Download PDF</a>
-  <span class="desktop-apply-hint"> (synthetic PDF)</span>
+  <a class="text-link" download href="/jobs/{{ job.id }}/{{ 'apply' if real_apply else 'apply-preview' }}/pdf/{{ desktop_apply_record.artifact_id }}">Download PDF</a>
+  {% if not real_apply %}<span class="desktop-apply-hint"> (synthetic PDF)</span>{% endif %}
 </section>

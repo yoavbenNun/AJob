@@ -13,7 +13,7 @@
     </li>
   {% endfor %}
   </ol>
-  <div class="mobile-apply-artifact"><span class="mobile-apply-pdf-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3h7l4 4v14H7zM14 3v5h4M10 13h5M10 16h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><strong>Tailored CV used</strong><small>Private copy · Mock PDF</small></div><a download href="/jobs/{{ job.id }}/apply-preview/pdf/{{ mobile_apply_record.artifact_id }}">Download PDF</a></div>
+  <div class="mobile-apply-artifact"><span class="mobile-apply-pdf-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3h7l4 4v14H7zM14 3v5h4M10 13h5M10 16h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><strong>Tailored CV used</strong><small>Private copy {% if not real_apply %}· Mock PDF{% endif %}</small></div><a download href="/jobs/{{ job.id }}/{{ 'apply' if real_apply else 'apply-preview' }}/pdf/{{ mobile_apply_record.artifact_id }}">Download PDF</a></div>
   <p class="mobile-apply-milestone-error" role="alert" hidden></p>
   <span class="mobile-apply-announcement" role="status" aria-live="polite"></span>
 </section>

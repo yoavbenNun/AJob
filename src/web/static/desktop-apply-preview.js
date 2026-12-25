@@ -15,7 +15,7 @@
           expected_status: "applied", milestone: box.dataset.milestone,
           recorded: "yes", csrf_token: progress.dataset.csrf});
         try {
-          const response = await fetch(`/jobs/${encodeURIComponent(progress.dataset.jobId)}/apply-preview/milestone`, {
+          const response = await fetch(`/jobs/${encodeURIComponent(progress.dataset.jobId)}/${progress.dataset.applyMode === "real" ? "apply" : "apply-preview"}/milestone`, {
             method: "POST", credentials: "same-origin", headers: {Accept: "application/json"}, body: fields
           });
           if (!response.ok) throw new Error(response.status === 409
@@ -36,6 +36,10 @@
   const dialog = document.querySelector(".desktop-apply-dialog");
   if (!dialog) return;
   const form = dialog.querySelector("form");
+  const real = dialog.dataset.applyMode === "real";
+  const endpoint = real ? "apply" : "apply-preview";
+  const newOperation = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2, "0")).join("");
+  let generationOperation, confirmationOperation, downloaded = false;
   const contact = form.elements.namedItem("contact");
   const check = form.elements.namedItem("message_sent");
   const generate = dialog.querySelector("[data-apply-generate]");
@@ -44,13 +48,14 @@
   const message = dialog.querySelector(".desktop-apply-message");
   let selected, artifact, busy = false, serial = 0;
   function update() {
-    generate.disabled = busy || !contact.value.trim();
-    check.disabled = busy || !artifact;
+    generate.disabled = busy || !contact.value.trim() || (real && !!artifact);
+    check.disabled = busy || !artifact || (real && !downloaded);
     apply.disabled = busy || !artifact || !contact.value.trim() || !check.checked;
     form.setAttribute("aria-busy", String(busy));
+    if (real) { contact.readOnly = busy; }
   }
   function invalidate() {
-    artifact = null;
+    artifact = null; downloaded = false;
     download.hidden = true;
     download.removeAttribute("href");
     check.checked = false;
@@ -62,19 +67,19 @@
       csrf_token: selected.csrf, ...extra});
   }
   async function post(path, body) {
-    const response = await fetch(`/jobs/${encodeURIComponent(selected.jobId)}/apply-preview/${path}`, {
+    const response = await fetch(`/jobs/${encodeURIComponent(selected.jobId)}/${endpoint}/${path}`, {
       method: "POST", credentials: "same-origin", headers: {Accept: "application/json"}, body
     });
     if (!response.ok) {
       if (response.status === 409) throw new Error("Job or artifact changed. Refresh and try again.");
-      throw new Error("Could not complete the preview action. Try again.");
+      throw new Error("Could not complete the Apply action. Try again.");
     }
     return response.json();
   }
   document.querySelectorAll("[data-desktop-apply-open]").forEach(button => {
     button.addEventListener("click", () => {
       serial++;
-      selected = {...button.dataset};
+      selected = {...button.dataset}; generationOperation = confirmationOperation = undefined;
       busy = false;
       form.reset();
       dialog.querySelector(".desktop-apply-job").textContent = selected.jobTitle;
@@ -83,36 +88,39 @@
       contact.focus();
     });
   });
-  dialog.querySelector("[data-apply-cancel]").addEventListener("click", () => dialog.close());
+  dialog.querySelector("[data-apply-cancel]").addEventListener("click", () => { if (!real || !busy) dialog.close(); });
   dialog.addEventListener("close", () => { serial++; busy = false; invalidate(); });
-  contact.addEventListener("input", () => { serial++; busy = false; invalidate(); });
+  contact.addEventListener("input", () => { if (real && busy) return; generationOperation = confirmationOperation = undefined; serial++; busy = false; invalidate(); });
   check.addEventListener("change", update);
+  download.addEventListener("click", () => { if (real && artifact) { downloaded = true; update(); } });
   generate.addEventListener("click", async () => {
     if (generate.disabled || !selected) return;
+    if (real) { generationOperation ||= newOperation(); }
     const request = ++serial;
     invalidate(); busy = true; update();
-    message.textContent = "Generating mock PDF...";
+    message.textContent = real ? "Generating tailored PDF..." : "Generating mock PDF...";
     try {
-      const result = await post("generate", fields());
+      const result = await post("generate", fields(real ? {operation_id: generationOperation} : {}));
       if (request !== serial || !dialog.open) return;
       if (!/^[0-9a-f]{32}$/.test(result.artifact_id)) throw new Error("Unexpected artifact response.");
       artifact = result.artifact_id;
-      download.href = `/jobs/${encodeURIComponent(selected.jobId)}/apply-preview/pdf/${artifact}`;
+      download.href = `/jobs/${encodeURIComponent(selected.jobId)}/${endpoint}/pdf/${artifact}`;
       download.hidden = false;
-      message.textContent = "Mock CV generated. Download it before proceeding.";
+      message.textContent = real ? "Download and review your PDF before proceeding." : "Mock CV generated. Download it before proceeding.";
     } catch (error) { if (request === serial) message.textContent = error.message; }
     finally { if (request === serial) { busy = false; update(); } }
   });
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (apply.disabled || !selected) return;
+    if (real) confirmationOperation ||= newOperation();
     const request = ++serial;
     busy = true; update();
     // Freeze contact/cancel during confirmation to prevent ambiguous final state.
     contact.readOnly = true;
     dialog.querySelector("[data-apply-cancel]").disabled = true;
     try {
-      const result = await post("confirm", fields({artifact_id: artifact, message_sent: "yes"}));
+      const result = await post("confirm", fields({artifact_id: artifact, message_sent: "yes", ...(real ? {operation_id: confirmationOperation, pdf_reviewed: "yes"} : {})}));
       if (request !== serial || !dialog.open) return;
       if (result.status !== "applied") throw new Error("Could not verify the recorded status.");
       window.location.assign(`/jobs/${encodeURIComponent(selected.jobId)}`);
