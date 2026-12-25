@@ -5,8 +5,6 @@ The encrypted mapping is provisioned separately after genuine owner review.
 """
 from __future__ import annotations
 
-import ctypes
-from ctypes import wintypes
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -14,12 +12,11 @@ import os
 from pathlib import Path
 import re
 import stat
-import uuid
 
 from src.applications.shared_apply import JobSnapshot, PreparedPDF, RenderNotStarted, Unavailable
 from src.applications.apply_windows_store import DPAPIProtector, PrivateWindowsGuard, open_windows
-from src.resume.evidence_tailoring import Topic, suggest_ordering
-from src.resume.openai_ordering import BudgetLedger, OpenAIOrderingProvider
+from src.resume.evidence_tailoring import Topic, _validate_request, suggest_ordering
+from src.resume.openai_ordering import BudgetLedger, OpenAIOrderingProvider, OrderingNotStarted, windows_budget_path
 from src.resume.pdf_evidence_tailoring import (
     PdfApprovedVariant, PdfLineSlot, PdfVariantGroup, PdfVariantMapping, PopplerPdfValidator,
     approve_pdf_variant_mapping, prepare_mapped_pdf_variants, build_candidate_variant_pdf,
@@ -41,28 +38,8 @@ def configured_enabled() -> bool:
 
 
 def private_root() -> Path:
-    """Resolve the actual current-user Windows Known Folder, not an env path."""
-    if os.name != "nt":
-        raise Unavailable(_PUBLIC_FAILURE)
-    shell = ctypes.WinDLL("shell32", use_last_error=True)
-    ole = ctypes.WinDLL("ole32", use_last_error=True)
-    get = shell.SHGetKnownFolderPath
-    get.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.HANDLE,
-                    ctypes.POINTER(ctypes.c_void_p)]
-    get.restype = ctypes.c_long
-    free = ole.CoTaskMemFree
-    free.argtypes = [ctypes.c_void_p]
-    free.restype = None
-    folder_id = (ctypes.c_ubyte * 16).from_buffer_copy(
-        uuid.UUID("F1B32785-6FBA-4FCF-9D55-7B8E7F157091").bytes_le)
-    ptr = ctypes.c_void_p()
-    try:
-        if get(ctypes.byref(folder_id), 0, None, ctypes.byref(ptr)) != 0 or not ptr.value:
-            raise Unavailable(_PUBLIC_FAILURE)
-        return Path(ctypes.wstring_at(ptr)) / "AJobApplyPrivate"
-    finally:
-        if ptr.value:
-            free(ptr)
+    """Share the canonical Known Folder resolver used for the budget."""
+    return windows_budget_path().parent
 
 
 def _require(condition):
@@ -297,6 +274,7 @@ class LocalVariantRenderer:
                                                     validator=validator, approved=True)
             _require(approved == settings.mapping)
             prepared = prepare_mapped_pdf_variants(source, approved, target_topics=target, validator=validator)
+            _validate_request(prepared.ordering)
             self._current(expected)
             _require(sha256(_read_file(source_path, _MAX_SOURCE)).hexdigest() == approved.source_digest)
             _check_executable(settings.ppm); _check_executable(settings.text); _check_executable(settings.geometry)
@@ -313,6 +291,8 @@ class LocalVariantRenderer:
             candidate = build_candidate_variant_pdf(source, prepared, plan, validator=validator, approved=True)
             _require(sha256(_read_file(source_path, _MAX_SOURCE)).hexdigest() == approved.source_digest)
             return PreparedPDF(candidate, approved.source_digest)
+        except OrderingNotStarted:
+            raise RenderNotStarted('The model request did not start; review setup or remaining allowance before an explicit retry.') from None
         except Exception:
             raise Unavailable("The PDF generation outcome is uncertain; do not submit a new paid request.") from None
 

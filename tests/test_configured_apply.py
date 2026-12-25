@@ -18,6 +18,7 @@ from starlette.testclient import TestClient
 import re
 from src.models import JobPosting
 from src.resume.evidence_tailoring import Topic
+from src.resume.openai_ordering import OrderingNotStarted
 from src.resume.pdf_evidence_tailoring import PdfVariantMapping, PopplerPdfValidator
 from test_pdf_evidence_tailoring import _variant_fixture
 
@@ -192,9 +193,12 @@ def test_composed_fake_provider_and_actual_pdf_rendering(tmp_path):
     settings=cfg.ReviewedMapping(master.name,PdfVariantMapping(sha256(source).hexdigest(),groups),
         executable(real_ppm),executable(real_text),executable(geometry))
     validator=PopplerPdfValidator(Path(real_text).resolve() if real_text else None,real_ppm,Path(geometry).resolve() if geometry else None)
-    calls=[]
+    calls=[]; pre_http=[]
     class Fake:
         def suggest_order(self,payload):
+            if not pre_http:
+                pre_http.append("definite no call")
+                raise OrderingNotStarted("synthetic pre-HTTP failure")
             calls.append(payload)
             assert set(payload)=={"request_id","target_topics","facts"}
             assert all(set(fact)=={"id","topics"} for fact in payload["facts"])
@@ -225,6 +229,12 @@ def test_composed_fake_provider_and_actual_pdf_rendering(tmp_path):
         return re.search(r'data-csrf="([^"]+)"',client.get(f"/jobs/{job_id}").text).group(1)
     endpoint=f"/jobs/{job_id}/apply"
     data={"contact":"Demo Contact","expected_status":"new","csrf_token":token(desktop),"operation_id":"1"*32}
+    before=desktop.post(endpoint+"/generate",data=data,headers={"origin":D})
+    assert before.status_code==503 and before.json()=={"error":"generation_not_started"}
+    assert not calls
+    assert desktop.post(endpoint+"/resume",data={"expected_status":"new","csrf_token":token(desktop)},headers={"origin":D}).json()=={"state":"empty"}
+    # A separate explicit generation click, not an automatic retry.
+    data["operation_id"]="3"*32
     generated=desktop.post(endpoint+"/generate",data=data,headers={"origin":D})
     assert generated.status_code==200
     artifact=generated.json()["artifact_id"]

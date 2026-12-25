@@ -19,6 +19,7 @@ AJOB_REAL_APPLY=1; cloud and synthetic preview are not enabled by this flag.
 3. Identify the trusted installed pdftoppm.exe and either pdftotext.exe or
    bundled geometry python.exe, and their SHA-256s. Pin these executable paths
    in the protected mapping. Re-review if executable or source hash changes.
+   Local renderer subprocesses receive a minimal system-only environment and trusted executable-directory cwd, never the dashboard's credentials or arbitrary tool environment.
 4. Use the actual current-user Windows LocalAppData Known Folder
    (not an injected environment path): AJobApplyPrivate. Provision this root
    with protected owner/SYSTEM-only DACL before any file creation. Verify
@@ -79,7 +80,7 @@ renderer hashes, each exact approved text/layout alternative and the current
 job. Then send only bounded pseudonymous tags/opaque IDs (not the actual
 resume, private paths, contact, employer, job text or user identity).
 The provider reserves one bounded attempt against the persistent $5 cap.
-No retries or fallback. If the outcome is uncertain, its existing reservation
+No automatic retries or fallback. A typed, proven pre-HTTP failure (invalid setup, credential, or exhausted/local budget reservation) records a failed/no-call generation and permits only a new explicit click. If the outcome is uncertain, its existing reservation
 remains and a different operation cannot silently cause new spend.
 
 Build the highest-ranked previously approved alternative per group, revalidate
