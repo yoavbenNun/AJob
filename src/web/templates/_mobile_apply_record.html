@@ -1,0 +1,11 @@
+{% if mobile_apply_record %}
+<section class="detail-card mobile-apply-record" aria-label="Application progress">
+  <h2>Application progress</h2><p class="mobile-apply-note">LinkedIn contact: <strong>{{ mobile_apply_record.contact }}</strong></p>
+  <div class="mobile-apply-milestone"><span class="mobile-apply-milestone-mark done" aria-hidden="true">✓</span><div><strong>LinkedIn message sent</strong><small>Confirmed manually · {{ mobile_apply_record.confirmed_at_display }}</small></div></div>
+  {% for key,label,at in [('contact_replied','Reply received',mobile_apply_record.contact_replied_at_display),('referral_email_received','Official referral email',mobile_apply_record.referral_email_received_at_display)] %}
+  <div class="mobile-apply-milestone"><span class="mobile-apply-milestone-mark{% if at %} done{% endif %}" aria-hidden="true">{{ '✓' if at else loop.index + 1 }}</span><div><strong>{{ label }}</strong><small>{{ at or ('Can be recorded without a reply' if key == 'referral_email_received' else 'Not yet recorded') }}</small></div>{% if not at %}<button class="secondary-button mobile-apply-mark" type="button" role="checkbox" aria-checked="false" aria-label="Mark {{ label|lower }}" data-mobile-milestone="{{ key }}" data-job-id="{{ job.id }}" data-artifact-id="{{ mobile_apply_record.artifact_id }}" data-csrf="{{ mobile_apply_tokens[job.id] }}"><span aria-hidden="true">□</span> Mark</button>{% endif %}</div>
+  {% endfor %}
+  <div class="mobile-apply-artifact"><span class="mobile-apply-pdf-mark">PDF</span><div><strong>Tailored CV used</strong><small>Private copy · Mock PDF</small></div><a download href="/jobs/{{ job.id }}/apply-preview/pdf/{{ mobile_apply_record.artifact_id }}">Download PDF</a></div>
+  <p class="mobile-apply-milestone-error" role="alert" hidden></p>
+</section>
+{% endif %}

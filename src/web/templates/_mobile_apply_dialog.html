@@ -1,0 +1,14 @@
+<dialog class="mobile-apply-sheet" aria-labelledby="mobile-apply-title">
+  <form class="mobile-apply-form">
+    <div class="mobile-apply-handle" aria-hidden="true"></div>
+    <header class="mobile-apply-heading"><div><p class="overline">Application workflow · Demo</p><h2 id="mobile-apply-title">Apply</h2><p class="mobile-apply-job"></p></div><button type="button" class="secondary-button mobile-apply-close" data-mobile-apply-cancel aria-label="Close">×</button></header>
+    <ol class="mobile-apply-steps" aria-label="Application steps"><li data-step="contact">1. Contact</li><li data-step="cv">2. Tailored CV</li><li data-step="confirm">3. Confirm</li></ol>
+    <label class="mobile-apply-contact-label">LinkedIn contact<input name="contact" type="text" placeholder="Contact name" maxlength="120" autocomplete="off" required></label>
+    <button type="button" class="secondary-button" data-mobile-apply-generate disabled>Generate Tailored CV</button>
+    <div class="mobile-apply-artifact" hidden><span class="mobile-apply-pdf-mark">PDF</span><div><strong>Tailored CV ready</strong><small>Separate private copy · Mock PDF</small></div><a class="mobile-apply-download" download>Download PDF</a></div>
+    <label class="mobile-apply-check"><input type="checkbox" name="message_sent" disabled> I sent the LinkedIn message manually</label>
+    <p class="mobile-apply-note">Mock PDF only. AJob does not read your real CV, call a model, send a message or submit an application in this preview.</p>
+    <p class="mobile-apply-message" role="status" aria-live="polite"></p>
+    <div class="mobile-apply-footer"><button type="button" class="secondary-button" data-mobile-apply-cancel>Cancel</button><button type="submit" class="primary-button" data-mobile-apply-confirm disabled>Apply</button></div>
+  </form>
+</dialog>

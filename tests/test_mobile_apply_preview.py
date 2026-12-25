@@ -1,0 +1,164 @@
+"""Hermetic real mobile template tests: no real CV, account, phone or network."""
+from io import BytesIO
+import os
+from pathlib import Path
+import re
+import socket
+import threading
+import time
+
+from pypdf import PdfReader
+from playwright.sync_api import expect, sync_playwright
+import pytest
+from starlette.testclient import TestClient
+import uvicorn
+
+from src.web.desktop_apply_preview import DesktopApplyPreview
+from src.web.mobile import MobileAccess, create_mobile_app
+from src.web.mobile_apply_preview import PREVIEW_HOST, PREVIEW_OWNER, create_mobile_preview, preview_loopback
+
+HEADERS = {"tailscale-user-login": PREVIEW_OWNER, "x-forwarded-proto": "https"}
+ORIGIN = f"https://{PREVIEW_HOST}"
+POST = {"origin": ORIGIN, "content-type": "application/x-www-form-urlencoded"}
+
+
+@pytest.fixture
+def demo(tmp_path):
+    store = DesktopApplyPreview(tmp_path / "preview")
+    app = create_mobile_preview(store)
+    client = TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 51800), headers=HEADERS)
+    return store, app, client
+
+
+def fields(client, job_id):
+    page = client.get(f"/jobs/{job_id}")
+    assert page.status_code == 200
+    csrf = re.search(r'data-csrf="([^"]+)"', page.text).group(1)
+    expected = re.search(r'data-expected-status="([^"]+)"', page.text).group(1)
+    return {"csrf_token": csrf, "expected_status": expected, "contact": "Demo Contact"}
+
+
+def test_mobile_apply_stage_and_independent_referral(demo):
+    store, _, client = demo
+    job_id, other_id, _ = store.job_ids
+    page = client.get("/?view=matches")
+    assert "data-mobile-apply-open" in page.text
+    assert "mobile-apply-preview.css" in page.text
+    assert 'data-drop-view="applied"' not in page.text
+    assert 'data-drop-view="reviewed"' in page.text
+    data = fields(client, job_id)
+    generic = client.post(f"/jobs/{job_id}/status", data={"status":"applied", "expected":"new",
+                          "csrf_token":data["csrf_token"]}, headers=POST)
+    assert generic.status_code == 403
+    move_token = re.search(r'data-move-token="([^"]+)"', page.text).group(1)
+    move = client.post(f"/jobs/{job_id}/view", data={"view":"applied", "expected":"new",
+                       "csrf_token":move_token}, headers=POST)
+    assert move.status_code == 403
+    url = f"/jobs/{job_id}/apply-preview"
+    generated = client.post(url+"/generate", data=data, headers=POST)
+    assert generated.status_code == 200
+    artifact = generated.json()["artifact_id"]
+    assert client.get(url+"/pdf/"+artifact).status_code == 200
+    pdf = client.get(url+"/pdf/"+artifact)
+    assert "SYNTHETIC DEMO CV" in PdfReader(BytesIO(pdf.content)).pages[0].extract_text()
+    assert client.get(f"/jobs/{other_id}/apply-preview/pdf/{artifact}").status_code == 404
+    assert client.post(url+"/confirm", data={**data,"artifact_id":artifact,"message_sent":"no"}, headers=POST).status_code == 400
+    assert store.repository.get_by_id(job_id).status == "new"
+    assert client.post(url+"/confirm", data={**data,"artifact_id":artifact,"message_sent":"yes"}, headers=POST).status_code == 200
+    assert store.repository.get_by_id(job_id).status == "applied"
+    detail = client.get(f"/jobs/{job_id}").text
+    assert "Demo Contact" in detail and "Download PDF" in detail
+    assert "Reply received" in detail and "Official referral email" in detail
+    token = re.search(r'data-csrf="([^"]+)"', detail).group(1)
+    milestone = {"artifact_id":artifact,"expected_status":"applied","csrf_token":token,"recorded":"yes"}
+    assert client.post(url+"/milestone", data={**milestone,"milestone":"referral_email_received"},headers=POST).status_code == 200
+    result = store.latest(store.repository.get_by_id(job_id))
+    assert result["stage"] == 3 and result["contact_replied_at"] is None and result["referral_email_received_at"]
+    listing = client.get("/?view=applied").text
+    assert "Stage 3" in listing
+    assert client.post(url+"/milestone", data={**milestone,"milestone":"contact_replied"},headers=POST).status_code == 200
+    assert store.latest(store.repository.get_by_id(job_id))["stage"] == 3
+    assert client.post(url+"/milestone", data={**milestone,"milestone":"contact_replied"},headers=POST).status_code == 409
+
+
+def test_preview_boundary_and_default_off(demo):
+    store, app, client = demo
+    job_id = store.job_ids[0]
+    data = fields(client, job_id)
+    url = f"/jobs/{job_id}/apply-preview/generate"
+    assert client.post(url,data=data,headers={**POST,"origin":"https://attacker.example"}).status_code == 403
+    assert client.post(url,data={**data,"csrf_token":"bad"},headers=POST).status_code == 403
+    assert client.post(url,data={**data,"resume_path":"private.pdf"},headers=POST).status_code == 400
+    unauth = TestClient(app,base_url=ORIGIN,client=("127.0.0.1",51800))
+    assert unauth.get("/mobile-apply-preview.js").status_code == 403
+    with pytest.raises(ValueError):
+        create_mobile_app(store.repository, MobileAccess("other.example.ts.net", PREVIEW_OWNER), apply_preview=store)
+    normal = create_mobile_app(store.repository, MobileAccess(PREVIEW_HOST,PREVIEW_OWNER),
+                               status_writer=lambda *_: True, shared_triage_path=store.root/"desktop_job_triage.db")
+    normal_client = TestClient(normal,base_url=ORIGIN,client=("127.0.0.1",51800),headers=HEADERS)
+    assert normal_client.get("/mobile-apply-preview.js").status_code == 404
+    assert normal_client.post(url,data=data,headers=POST).status_code == 404
+    assert "data-mobile-apply-open" not in normal_client.get(f"/jobs/{job_id}").text
+    assert 'name="status" value="applied"' in normal_client.get(f"/jobs/{job_id}").text
+
+
+@pytest.mark.parametrize("width,height", [(390,844),(430,932)])
+def test_real_headless_mobile_sheet_and_keyboard_resize(demo,width,height):
+    store, app, _ = demo
+    listener=socket.socket(); listener.bind(("127.0.0.1",0)); port=listener.getsockname()[1]
+    origin=f"http://127.0.0.1:{port}"
+    server=uvicorn.Server(uvicorn.Config(preview_loopback(app,port),log_level="error",lifespan="off",proxy_headers=False))
+    thread=threading.Thread(target=server.run,kwargs={"sockets":[listener]},daemon=True); thread.start()
+    try:
+        deadline=time.monotonic()+10
+        while not server.started and time.monotonic()<deadline:
+            time.sleep(.02)
+        assert server.started
+        with sync_playwright() as pw:
+            channel=os.environ.get("AJOB_TEST_BROWSER_CHANNEL")
+            if not channel and not Path(pw.chromium.executable_path).is_file():
+                pytest.skip("Chromium not installed")
+            browser=pw.chromium.launch(headless=True,channel=channel)
+            try:
+                page=browser.new_page(viewport={"width":width,"height":height},is_mobile=True,has_touch=True,accept_downloads=True)
+                page.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
+                page.goto(origin+"/?view=matches")
+                # Current real mobile CSS and original active tab retained.
+                expect(page.locator(".views [aria-current=page]")).to_have_text("Relevant Roles")
+                page.locator("[data-mobile-apply-open]").click()
+                sheet=page.locator(".mobile-apply-sheet")
+                expect(sheet).to_be_visible()
+                expect(sheet.locator("[data-mobile-apply-confirm]")).to_be_disabled()
+                contact=sheet.get_by_role("textbox",name="LinkedIn contact")
+                expect(contact).to_be_focused()
+                # Simulate the reduced visual viewport while keyboard would be open.
+                page.set_viewport_size({"width":width,"height":420})
+                assert sheet.bounding_box()["y"]>=0
+                assert page.evaluate("document.documentElement.scrollWidth")<=width
+                contact.fill("Demo Contact")
+                page.set_viewport_size({"width":width,"height":height})
+                sheet.get_by_role("button",name="Generate Tailored CV").click()
+                expect(sheet.get_by_role("link",name="Download PDF")).to_be_visible()
+                expect(sheet.locator("[data-mobile-apply-confirm]")).to_be_disabled()
+                bounds=sheet.bounding_box()
+                assert bounds["y"]>=0 and bounds["y"]+bounds["height"]<=height+1
+                for control in sheet.locator("button:visible,a:visible,input[name=contact]:visible,label.mobile-apply-check").all():
+                    size=control.bounding_box(); assert size["width"]>=44 and size["height"]>=44
+                with page.expect_download() as saved:
+                    sheet.get_by_role("link",name="Download PDF").click()
+                assert saved.value.suggested_filename.endswith(".pdf")
+                sheet.get_by_role("checkbox").check()
+                expect(sheet.locator("[data-mobile-apply-confirm]")).to_be_enabled()
+                sheet.locator("[data-mobile-apply-confirm]").click()
+                expect(page.get_by_text("Demo Contact",exact=True)).to_be_visible()
+                expect(page.get_by_role("link",name="Download PDF")).to_be_visible()
+                page.get_by_role("checkbox",name="Mark official referral email").click()
+                expect(page.get_by_role("checkbox",name="Mark official referral email")).to_have_count(0)
+                expect(page.get_by_role("checkbox",name="Mark reply received")).to_be_visible()
+                page.goto(origin+"/?view=applied")
+                expect(page.get_by_text("Stage 3",exact=True)).to_be_visible()
+                assert page.evaluate("document.documentElement.scrollWidth")<=width
+            finally:
+                browser.close()
+    finally:
+        server.should_exit=True;thread.join(timeout=10);listener.close()

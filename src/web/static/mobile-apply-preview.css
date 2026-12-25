@@ -1,0 +1,41 @@
+/* Isolated prototype controls. Existing mobile.css owns all colors, typography,
+   card layout, glass tabs, existing icons, dark mode and surrounding surfaces. */
+.mobile-apply-action { display:flex; justify-content:flex-end; margin:.3rem 0; }
+.mobile-apply-open { display:inline-flex; min-width:90px; min-height:44px; align-items:center; justify-content:center; gap:.45rem; }
+.mobile-apply-progress { background:var(--soft); color:var(--strong); }
+.mobile-apply-sheet { position:fixed; inset:auto 0 0; margin:0 auto; width:min(100%,32rem); max-width:100%; max-height:calc(100dvh - .6rem); overflow:auto; padding:0; border:1px solid var(--line); border-radius:1.45rem 1.45rem 0 0; background:var(--surface); color:var(--ink); box-shadow:var(--raised); overscroll-behavior:contain; }
+.mobile-apply-sheet::backdrop { background:#0b18264d; }
+html:has(.mobile-apply-sheet[open]) { overflow:hidden; }
+.mobile-apply-form { display:grid; gap:.7rem; padding:.65rem 1rem max(1rem,env(safe-area-inset-bottom)); }
+.mobile-apply-handle { margin:0 auto .05rem; width:2.4rem; height:.24rem; border-radius:999px; background:var(--muted); opacity:.35; }
+.mobile-apply-heading { display:flex; align-items:start; justify-content:space-between; gap:.5rem; }
+.mobile-apply-heading .overline { margin-bottom:.2rem; }
+.mobile-apply-heading h2 { font-size:1.3rem; letter-spacing:-.035em; }
+.mobile-apply-job,.mobile-apply-note,.mobile-apply-message { color:var(--muted); font-size:.83rem; line-height:1.43; overflow-wrap:anywhere; }
+.mobile-apply-close { width:44px; height:44px; flex:0 0 44px; padding:0; font-size:1.3rem; }
+.mobile-apply-steps { list-style:none; padding:0 0 .6rem; margin:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.2rem; border-bottom:1px solid var(--line); }
+.mobile-apply-steps li { text-align:center; overflow-wrap:anywhere; color:var(--muted); font-size:.76rem; font-weight:650; padding:.35rem .15rem; border-radius:.6rem; }
+.mobile-apply-steps li.current { color:var(--strong); background:var(--soft); }
+.mobile-apply-steps li.done { color:var(--strong); }
+.mobile-apply-contact-label { display:grid; gap:.3rem; font-size:.85rem; color:var(--muted); font-weight:650; }
+.mobile-apply-contact-label input { font:inherit; font-size:16px; min-height:44px; width:100%; min-width:0; border:1px solid var(--line); border-radius:.65rem; padding:.6rem; background:var(--input); color:var(--ink); }
+.mobile-apply-form button,.mobile-apply-artifact a,.mobile-apply-mark { min-height:44px; min-width:44px; }
+.mobile-apply-form button:disabled { opacity:.48; }
+.mobile-apply-artifact { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:.55rem; padding:.45rem .6rem; border:1px solid var(--line); border-radius:.85rem; background:var(--soft); color:var(--strong); }
+.mobile-apply-artifact[hidden],.mobile-apply-milestone-error[hidden] { display:none!important; }
+.mobile-apply-artifact strong,.mobile-apply-milestone strong { display:block; font-size:.84rem; overflow-wrap:anywhere; }
+.mobile-apply-artifact small,.mobile-apply-milestone small { display:block; color:var(--muted); font-size:.73rem; line-height:1.4; overflow-wrap:anywhere; }
+.mobile-apply-pdf-mark { background:var(--surface); border-radius:.45rem; padding:.55rem .38rem; font-weight:750; font-size:.7rem; }
+.mobile-apply-artifact a { display:flex; align-items:center; justify-content:center; font-size:.75rem; text-decoration:underline; text-align:center; font-weight:700; }
+.mobile-apply-check { display:flex; min-height:44px; align-items:center; gap:.5rem; font-weight:650; font-size:.85rem; }
+.mobile-apply-check input { flex-shrink:0; width:1.1rem; height:1.1rem; accent-color:var(--strong); }
+.mobile-apply-message:empty { display:none; }
+.mobile-apply-footer { display:grid; grid-template-columns:1fr 1.35fr; gap:.5rem; padding-top:.5rem; border-top:1px solid var(--line); }
+.mobile-apply-record { margin-top:.75rem; }
+.mobile-apply-record .mobile-apply-note { margin:.25rem 0 .4rem; }
+.mobile-apply-milestone { display:grid; grid-template-columns:1.65rem minmax(0,1fr) auto; align-items:center; gap:.55rem; border-top:1px solid var(--line); padding:.45rem 0; min-height:58px; }
+.mobile-apply-milestone-mark { display:grid; place-items:center; width:1.65rem; height:1.65rem; border-radius:50%; border:1px solid var(--line); font-size:.78rem; color:var(--muted); font-weight:750; }
+.mobile-apply-milestone-mark.done { border:0; background:var(--soft); color:var(--strong); }
+.mobile-apply-mark { display:inline-flex; align-items:center; gap:.25rem; padding-inline:.5rem; font-size:.75rem; font-weight:700; }
+.mobile-apply-record .mobile-apply-artifact { margin-top:.55rem; }
+.mobile-apply-milestone-error { font-size:.8rem; color:var(--muted); margin:.45rem 0 0; }
