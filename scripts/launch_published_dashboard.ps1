@@ -60,9 +60,103 @@ function Write-DashboardDiagnostic([string]$Phase, [string]$Result, $Listeners =
     } catch { }
 }
 
+function Get-NativeTcpCandidates([int]$LocalPort) {
+    # The native snapshot is an optional, positive-evidence fast path only.
+    # No candidate, malformed table, or unavailable API falls back to the
+    # existing CIM provider. Every call takes a fresh IPv4 AND IPv6 snapshot.
+    try {
+        if (-not ('AJobNativeTcpOwnerTableV1' -as [type])) {
+            Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public static class AJobNativeTcpOwnerTableV1 {
+    // Windows IP Helper GetExtendedTcpTable, TCP_TABLE_OWNER_PID_ALL.
+    // The MIB_TCPROW_OWNER_PID and MIB_TCP6ROW_OWNER_PID fields are
+    // DWORD-aligned. The table begins with a DWORD row count.
+    [DllImport("iphlpapi.dll", ExactSpelling=true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern uint GetExtendedTcpTable(
+        IntPtr table, ref uint size, [MarshalAs(UnmanagedType.Bool)] bool sort,
+        uint family, int tableClass, uint reserved);
+
+    private static void ReadFamily(uint family, int port, int rowSize,
+            int portOffset, int stateOffset, int pidOffset, HashSet<int> owners) {
+        const uint BufferTooSmall = 122;
+        const uint MaxBytes = 16 * 1024 * 1024;
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            uint size = 0;
+            uint result = GetExtendedTcpTable(IntPtr.Zero, ref size, false, family, 5, 0);
+            if (result != BufferTooSmall || size < 4 || size > MaxBytes)
+                throw new InvalidOperationException("TCP table sizing failed.");
+            uint capacity = size;
+            IntPtr data = Marshal.AllocHGlobal((int)capacity);
+            try {
+                result = GetExtendedTcpTable(data, ref size, false, family, 5, 0);
+                if (result == BufferTooSmall) continue;
+                if (result != 0 || size < 4 || size > capacity)
+                    throw new InvalidOperationException("TCP table query failed.");
+                ReadCandidates(data, size, port, rowSize, portOffset, stateOffset, pidOffset, owners);
+                return;
+            } finally { Marshal.FreeHGlobal(data); }
+        }
+        throw new InvalidOperationException("TCP table changed during enumeration.");
+    }
+
+    private static void ReadCandidates(IntPtr data, uint size, int port, int rowSize,
+            int portOffset, int stateOffset, int pidOffset, HashSet<int> owners) {
+        int count = Marshal.ReadInt32(data);
+        if (count < 0 || 4L + (long)count * rowSize > size)
+            throw new InvalidOperationException("Invalid TCP table.");
+        for (int index = 0; index < count; ++index) {
+            int offset = 4 + index * rowSize;
+            uint rawPort = unchecked((uint)Marshal.ReadInt32(data, offset + portOffset));
+            // The low 16 bits hold the port in network byte order.
+            int localPort = (int)(((rawPort & 255) << 8) | ((rawPort >> 8) & 255));
+            if (localPort != port) continue;
+            int state = Marshal.ReadInt32(data, offset + stateOffset);
+            int pid = Marshal.ReadInt32(data, offset + pidOffset);
+            // State 0 is not documented as LISTEN; Windows can return
+            // it for a real owner. Preserve the original CIM predicate
+            // (positive PID, raw state 0 or 2), never infer ownership.
+            if (state < 0 || state > 12 || pid < 0)
+                throw new InvalidOperationException("Invalid TCP candidate mapping.");
+            if (pid > 0 && (state == 0 || state == 2)) owners.Add(pid);
+        }
+    }
+
+    public static int[] Candidates(int port) {
+        if (!BitConverter.IsLittleEndian || port < 1 || port > 65535)
+            throw new InvalidOperationException("Unsupported TCP table mapping.");
+        var owners = new HashSet<int>();
+        // AF_INET: six DWORDs. AF_INET6: two 16-byte addresses and six DWORDs.
+        // Include every address/binding; wildcard and IPv6 are not ignored.
+        ReadFamily(2, port, 24, 8, 0, 20, owners);
+        ReadFamily(23, port, 56, 20, 48, 52, owners);
+        var result = new int[owners.Count];
+        owners.CopyTo(result);
+        return result;
+    }
+}
+'@
+        }
+        foreach ($ownerId in [AJobNativeTcpOwnerTableV1]::Candidates($LocalPort)) {
+            [pscustomobject]@{OwningProcess=$ownerId}
+        }
+    } catch {
+        # A failed/unsupported native observation is not evidence of a free port.
+        # Do not log table data or exceptions; the caller uses CIM instead.
+        return
+    }
+}
+
 function Get-DashboardListeners([switch]$WaitForFirst) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     for ($attempt = 0; $attempt -lt 7; $attempt++) {
+        $listeners = @(Get-NativeTcpCandidates -LocalPort 8001)
+        if ($listeners.Count) { return $listeners }
+        # A native empty or failed result is not proof of a free port.
         # Raw state 0 can identify a candidate on Windows. The caller still
         # verifies the actual process and HTTP readiness before using it.
         try {

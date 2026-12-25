@@ -39,6 +39,8 @@ $script:retainListener = $false
 $script:swapDuringHealth = $false
 $script:failedHttp = ""
 $script:listenerError = $null
+# Existing synthetic guards must not observe a real port through the fast path.
+function Get-NativeTcpCandidates { param([int]$LocalPort) }
 function Get-NetTCPConnection {
     param($LocalPort,$State,$ErrorAction)
     if ($script:listenerError) { throw $script:listenerError }
@@ -250,6 +252,7 @@ param($Launcher,$Root)
 $ErrorActionPreference='Stop'
 $env:DATABASE_URL=$null
 $env:RESUME_DIRECTORY=$null
+function Add-Type { param($TypeDefinition,$ErrorAction) throw "Synthetic native provider unavailable" }
 function Get-NetTCPConnection { param($LocalPort,$State,$ErrorAction) }
 function Get-CimInstance { param($ClassName,$Filter,$ErrorAction) }
 function Start-Process { param($FilePath,$WindowStyle,$ArgumentList,$WorkingDirectory,$RedirectStandardOutput,$RedirectStandardError,[switch]$PassThru)

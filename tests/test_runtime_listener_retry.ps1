@@ -4,9 +4,12 @@ function Assert($Condition,$Message) { if (-not $Condition) { throw $Message } }
 function Row($PidValue,$State) {
     [pscustomobject]@{OwningProcess=$PidValue;CimInstanceProperties=@{State=@{Value=$State}}}
 }
+# Existing synthetic guards must not observe a real port through the fast path.
+function Get-NativeTcpCandidates { param([int]$LocalPort) }
 function Get-NetTCPConnection { param($LocalPort,$ErrorAction)
     Assert ($LocalPort -eq 8001) 'Unexpected port'
     $script:calls++
+    if ($script:legacyError) { throw $script:legacyError }
     if ($script:queue.Count) { $script:queue.Dequeue() }
 }
 function Start-Sleep { param($Milliseconds) Assert ($Milliseconds -eq 500) 'Unexpected retry delay' }
@@ -39,5 +42,24 @@ foreach ($case in @{File='update_dashboard_runtime.ps1';Name='Get-RuntimeListene
     $script:calls=0
     $found=@(& ($case.Name) -WaitForFirst)
     Assert ($script:calls -eq 7 -and $found.Count -eq 0) 'Empty observations must stay empty after a bounded retry'
+    $script:native=@([pscustomobject]@{OwningProcess=42})
+    function Get-NativeTcpCandidates { param([int]$LocalPort) $script:native }
+    $script:calls=0
+    $found=@(& ($case.Name))
+    Assert ($script:calls -eq 0 -and $found.Count -eq 1 -and $found[0].OwningProcess -eq 42) 'Positive native observation should preserve the candidate without an extra CIM query'
+    $script:native=@([pscustomobject]@{OwningProcess=42},[pscustomobject]@{OwningProcess=84})
+    $found=@(& ($case.Name) -WaitForFirst)
+    Assert ($script:calls -eq 0 -and $found.Count -eq 2) 'Native ambiguity must reach ownership guards immediately, never be retried away'
+    $script:native=@()
+    $script:queue.Enqueue(@((Row 77 0)))
+    $found=@(& ($case.Name))
+    Assert ($script:calls -eq 1 -and $found[0].OwningProcess -eq 77) 'Native absence must use the authoritative legacy fallback'
+    $script:legacyError=[Management.Automation.ErrorRecord]::new([Exception]::new('unavailable'),'CmdletizationQuery_NotFound_LocalPort,Get-NetTCPConnection',[Management.Automation.ErrorCategory]::ObjectNotFound,$null)
+    Assert (@(& ($case.Name)).Count -eq 0) 'Only a recognized no-port result can be empty'
+    $script:legacyError=[Management.Automation.ErrorRecord]::new([Exception]::new('denied'),'SyntheticEnumerationDenied,Get-NetTCPConnection',[Management.Automation.ErrorCategory]::PermissionDenied,$null)
+    $closed=$false
+    try { $null=& ($case.Name) } catch { $closed=$true }
+    Assert $closed 'Native absence and any non-not-found CIM error must fail closed'
+    $script:legacyError=$null
 }
 'PASS: both launcher listener retry paths'
