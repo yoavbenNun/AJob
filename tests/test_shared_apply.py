@@ -221,26 +221,57 @@ def test_confirm_race_with_other_dashboard_and_legacy_guard(setup):
     assert len(calls)==1
 
 
-def test_failed_or_stale_renderer_does_not_publish_or_repeat(setup):
+@pytest.mark.parametrize("failure", ["invalid_pdf", "stale_status", "stale_source", "seal", "store", "commit"])
+def test_post_render_failure_never_rebills_after_reload(setup, failure, monkeypatch):
+    from contextlib import contextmanager
+
     d,m,job,jobs,read,render,cas,pdf,renders,calls=setup
-    invoked=[]
-    def bad(snapshot):
-        invoked.append(snapshot)
-        return PreparedPDF(b"not PDF","a"*64)
-    with pytest.raises(Unavailable):
-        d.generate(job,"Demo",G1,read_job=read,render=bad)
+    # The render callback has returned a billable result before any of these
+    # failures occur. The second dashboard must observe the existing reservation.
+    original_transaction = d._transaction
+    original_seal = d.protector.seal
+
+    @contextmanager
+    def failing_transaction():
+        if failure == "store":
+            raise sqlite3.OperationalError("synthetic unavailable store")
+        with original_transaction() as db:
+            yield db
+        # The commit happened, but the caller never got a successful response.
+        raise sqlite3.OperationalError("synthetic ambiguous commit")
+
+    def result(snapshot):
+        prepared = render(snapshot)
+        if failure == "invalid_pdf":
+            return PreparedPDF(b"not PDF", "a"*64)
+        if failure == "stale_status":
+            jobs[1] = replace(snapshot, status="reviewed")
+        if failure == "seal":
+            monkeypatch.setattr(d.protector, "seal",
+                                lambda _: (_ for _ in ()).throw(Unavailable("synthetic seal failure")))
+        if failure in {"store", "commit"}:
+            monkeypatch.setattr(d, "_transaction", failing_transaction)
+        return prepared
+
+    verify = lambda _: failure != "stale_source"
     with pytest.raises(Pending):
-        m.generate(job,"Demo",G1,read_job=read,render=bad)
-    with pytest.raises(Conflict):
-        m.download(job,G1)
-    assert invoked == [job]
-    def stale(snapshot):
-        jobs[1]=replace(snapshot,status="reviewed")
-        return render(snapshot)
-    with pytest.raises(Unavailable):
-        d.generate(job,"Demo",G2,read_job=read,render=stale)
-    with pytest.raises(Conflict):
-        m.download(jobs[1],G2)
+        d.generate(job,"Demo",G1,read_job=read,render=result,verify_original=verify)
+    monkeypatch.setattr(d,"_transaction",original_transaction)
+    monkeypatch.setattr(d.protector,"seal",original_seal)
+    current = jobs[1]
+    if failure == "commit":
+        assert m.resume(current,read_job=read)=={"state":"ready","artifact_id":G1,"contact":"Demo"}
+        assert m.generate(current,"Demo",G2,read_job=read,render=render)==G1
+        assert m.download(current,G1)==pdf
+    else:
+        assert m.resume(current,read_job=read)=={"state":"pending_generation"}
+        with pytest.raises(Conflict):
+            m.generate(current,"Demo",G1,read_job=read,render=render)
+        with pytest.raises(Pending):
+            m.generate(current,"Demo",G2,read_job=read,render=render)
+        with pytest.raises(Conflict):
+            m.download(current,G1)
+    assert renders == [job] and not calls
 
 
 def test_store_payload_encrypted_and_pdf_integrity_fail_closed(setup):
@@ -325,8 +356,9 @@ def test_definite_pre_provider_failure_allows_explicit_new_operation(setup):
     d,m,job,jobs,read,render,cas,pdf,renders,calls=setup
     def no_call(snapshot):
         raise RenderNotStarted("no provider attempt")
-    with pytest.raises(Unavailable):
+    with pytest.raises(RenderNotStarted):
         d.generate(job,"Demo",G1,read_job=read,render=no_call)
+    assert m.resume(job,read_job=read)=={"state":"empty"}
     with pytest.raises(Pending):
         m.generate(job,"Demo",G1,read_job=read,render=render)
     assert m.generate(job,"Demo",G2,read_job=read,render=render)==G2

@@ -363,10 +363,11 @@ class ApplyStore:
                 if changed != 1:
                     raise Conflict("Generation state changed.")
         except Exception:
-            with self._transaction() as db:
-                db.execute("""UPDATE artifacts SET generation_state='failed'
-                              WHERE artifact_id=? AND generation_state='generating'""", (operation_id,))
-            raise Unavailable("PDF generation not completed. Review before retrying.") from None
+            # The renderer has returned; a paid request may already have succeeded.
+            # Never release the durable reservation on validation, sealing, storage,
+            # stale-input or ambiguous commit failures. An actually committed ready
+            # artifact can be resumed; otherwise it remains pending for recovery.
+            raise Pending("Generation outcome uncertain; do not retry.") from None
         return operation_id
 
     def download(self, job: JobSnapshot, artifact_id, *, verify_original=None):

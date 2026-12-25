@@ -112,5 +112,8 @@ A mismatched contact, stale original/posting, or ambiguous old artifacts require
 explicit owner review; there is no automatic discard or regeneration option.
 An uncertain generation or confirmation is visible in the same workflow as
 pending and blocks further charges/writes; do not infer success from status
-alone. A confirmed historical artifact stays available even after the original
+alone. After a renderer returns, every validation, stale-source, storage, or
+ambiguous commit failure preserves this reservation. A durably committed ready
+artifact can be resumed without another provider call; otherwise owner recovery
+is required. Only a definite pre-provider failure permits an explicit new attempt. A confirmed historical artifact stays available even after the original
 CV is updated. No PDF or job history is automatically deleted.
