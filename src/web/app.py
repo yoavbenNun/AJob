@@ -579,6 +579,35 @@ def create_app(
             "disabled": "Resume updates require RESUME_DIRECTORY.",
             "invalid": "The resume could not be saved. Choose a valid PDF or DOCX up to 10 MB.",
         }
+        if desktop_apply_preview is not None and desktop_apply_preview.focused_workspace and request.url.path == "/focused":
+            # Use the existing authoritative list/buckets, notes and status APIs.
+            # Only the explicitly isolated demo factory exposes this route.
+            requested = request.query_params.get("selected", "")
+            selected_id = int(requested) if requested.isascii() and requested.isdecimal() and len(requested) <= 12 else None
+            selected_job = next((job for job in jobs if job.id == selected_id), jobs[0] if jobs else None)
+            def focused_url(stage=None, job_id=None):
+                params = [(key, value) for key, value in request.query_params.multi_items()
+                          if key not in {"fragment", "selected", "updated"} and not (stage is not None and key == "relevance")]
+                if stage is not None:
+                    params.append(("relevance", stage))
+                if job_id is not None:
+                    params.append(("selected", job_id))
+                return "/focused?" + urlencode(params)
+            return templates.TemplateResponse(
+                request, "_focused_workspace.html" if request.query_params.get("fragment") == "1" else "focused_dashboard.html",
+                {
+                    "jobs": jobs, "selected_job": selected_job, "relevance": relevance,
+                    "focused_url": focused_url, "dashboard_stats": dashboard_stats,
+                    "triage_labels": triage_labels, "triage_buckets": buckets,
+                    "job_matches": {job.id: desktop_apply_preview.focused_match(job) for job in jobs},
+                    "personal_notes": notes_repository.for_jobs(job.id for job in jobs),
+                    "desktop_apply_preview": desktop_apply_preview,
+                    "csrf_token": request_csrf(request),
+                    "desktop_apply_record": desktop_apply_preview.latest(selected_job) if selected_job else None,
+                    "desktop_card_links": {job.id: (_external_job_link(job.job_url), _linkedin_people_url(job)) for job in jobs},
+                },
+                headers={"Cache-Control": "no-store"},
+            )
         return templates.TemplateResponse(
             request,
             "dashboard.html",
@@ -629,6 +658,9 @@ def create_app(
                 "email_error": email_error,
             },
         )
+
+    if desktop_apply_preview is not None and desktop_apply_preview.focused_workspace:
+        app.add_api_route("/focused", dashboard, methods=["GET"], response_class=HTMLResponse, include_in_schema=False)
 
     @app.post('/jobs/{job_id}/dismissal')
     async def change_dismissal(request: Request, job_id: int):

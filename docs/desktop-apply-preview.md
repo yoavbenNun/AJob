@@ -19,3 +19,20 @@ The old generic status route cannot mark a preview job Applied. Other bucket con
 ## Separate approval before real implementation
 
 A real provider integration is intentionally absent. Decide the available OpenAI model, cost/budget, API credential storage, exact data sent externally, consent, and retention first. The existing local tailoring service creates a separate generic-format PDF/DOCX from approved factual edits, so it cannot be represented as preserving the original design without further work. The live implementation must preserve the original CV design and factual claims, verify generated files, use a private versioned artifact store, coordinate status and history with both desktop and phone without altering the phone design, and handle rollback/retries across local artifact storage and the real remote job store. No live merge or deployment approval is implied by the preview.
+
+## Concept B focused workspace (separate synthetic preview)
+
+Run `python -m scripts.preview_desktop_focused` and open
+`http://127.0.0.1:8767/focused?relevance=possible`. Only that explicit scratch
+factory enables the focused route; the regular dashboard and older demo layout
+remain unchanged. The sample posting titles, companies, requirements and CV
+profile are fictional. Match scores are locally calculated against that
+in-memory synthetic profile, not selected by hand or read from a real CV.
+
+Select a role to inspect evidence without a full page reload. Status tabs,
+keyboard arrows/Home/End, direct selection URLs and back/forward navigation
+retain the selected job and existing filters. Apply, manual progress milestones,
+notes, status moves, dismissal/undo and PDF download use the same isolated
+APIs as the original preview. Use the standard full-detail link as fallback.
+External Add Job imports remain intentionally disabled in the synthetic demo.
+No live deployment, iPhone change, model call, real CV or application.
