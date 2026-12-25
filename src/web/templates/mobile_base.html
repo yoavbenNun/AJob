@@ -14,7 +14,7 @@
 <script src="/app-theme.js?v=20261218-triage-reason"></script>
 <link rel="stylesheet" href="/app.css?v=20261218-triage-reason">
 {% if add_job_token %}<link rel="stylesheet" href="/add-job.css?v=1"><script src="/add-job.js?v=1" defer></script>{% endif %}
-{% if mobile_apply_preview %}<link rel="stylesheet" href="/mobile-apply-preview.css"><script src="/mobile-apply-preview.js" defer></script>{% endif %}
+{% if mobile_apply_workflow %}<link rel="stylesheet" href="/mobile-apply-preview.css"><script src="/mobile-apply-preview.js" defer></script>{% endif %}
 <title>{% block title %}AJob{% endblock %}</title>
 </head>
 <body>
@@ -30,6 +30,6 @@
 <p id="view-status" class="view-status visually-hidden" role="status" aria-live="polite"></p>
 <div class="swipe-viewport"><main class="wrap" id="main" tabindex="-1">{% block content %}{% endblock %}</main></div>
 <footer class="wrap site-footer">AJob <span aria-hidden="true">·</span> Private workspace</footer>
-{% if mobile_apply_preview %}{% include "_mobile_apply_dialog.html" %}{% endif %}
+{% if mobile_apply_workflow %}{% include "_mobile_apply_dialog.html" %}{% endif %}
 </body>
 </html>

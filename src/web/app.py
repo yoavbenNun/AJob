@@ -104,11 +104,15 @@ def create_app(
     source_health_path: str | Path | None = None,
     source_health_postgres=None,
     desktop_apply_preview=None,
+    real_apply=None,
 ) -> FastAPI:
     """Create a local dashboard backed by the configured job repository."""
     if source_health_path is None and cloud_services is None:
         source_health_path = os.environ.get("AJOB_SOURCE_HEALTH_PATH")
     from src.web.local_https_jobs import LocalHttpsJobRepository
+    from src.web.real_apply import RealApplyAdapter
+    if real_apply is not None and (not isinstance(real_apply, RealApplyAdapter) or cloud_services is not None or desktop_apply_preview is not None):
+        raise ValueError("Real Apply is local-only and mutually exclusive with preview")
     if desktop_apply_preview is not None:
         # Only the explicit prototype factory can supply a brand-new demo DB.
         # Do not read credentials, profile or real storage when in preview.
@@ -366,6 +370,23 @@ def create_app(
             return None
 
     app.state.desktop_apply_preview = desktop_apply_preview
+    app.state.real_apply = real_apply
+    app.state.desktop_apply_workflow = real_apply or desktop_apply_preview
+    if real_apply is not None:
+        from src.web.real_apply import routes as real_routes
+        app.router.routes.extend(real_routes(real_apply, origin="http://127.0.0.1:8001", token=lambda job_id, expected: csrf_token))
+
+    def legacy_write(job_id, target, expected_status=None):
+        if real_apply is None:
+            return repository.update_status(job_id, target, expected_status=expected_status)
+        job = _get_job_or_404(repository, job_id)
+        if expected_status is None or job.status != expected_status:
+            return None
+        if not real_apply.supports(job):
+            if target == "applied" or job.source != MANUAL_JOB_SOURCE:
+                return None
+            return repository.update_status(job_id, target, expected_status=expected_status)
+        return repository.get_by_id(job_id) if real_apply.transition(job, target) else None
     if desktop_apply_preview is not None:
         desktop_apply_preview.mount(app, csrf_token)
     app.state.desktop_triage = triage_enabled
@@ -602,6 +623,8 @@ def create_app(
                 "dashboard_stats": dashboard_stats,
                 "desktop_triage": triage_enabled,
                 "desktop_apply_preview": desktop_apply_preview,
+                "desktop_apply_workflow": real_apply or desktop_apply_preview,
+                "real_apply": real_apply is not None,
                 "dismissal_reasons": REASONS if triage_enabled and not cloud_services else {},
                 "add_job_token": request_csrf(request) if manual_jobs else None,
                 "add_job_destination": "/?relevance=possible#opportunities",
@@ -660,7 +683,7 @@ def create_app(
                     target = dismissals.previous(job_id) or 'reviewed'
                 else:
                     return {'status': job.status, 'changed': False}
-                changed = repository.update_status(job_id, target, expected_status=job.status)
+                changed = legacy_write(job_id, target, expected_status=job.status)
                 if changed is None:
                     raise HTTPException(status_code=409, detail='The job changed. Refresh and try again.')
             except HTTPException:
@@ -863,6 +886,8 @@ def create_app(
         job = _get_job_or_404(repository, job_id)
         form = parse_qs((await request.body()).decode("utf-8"), keep_blank_values=True)
         _validate_csrf(form, csrf_token)
+        if real_apply is not None:
+            raise HTTPException(status_code=403, detail="Use Apply to record this application.")
         if form.get("confirm_submission", [""])[0] != "yes":
             return _application_response(
                 request, job, application_repository, csrf_token,
@@ -1038,7 +1063,7 @@ def create_app(
         form = parse_qs((await request.body()).decode("utf-8"), keep_blank_values=True)
         _validate_csrf(form, request_csrf(request))
         requested_status = form.get("status", [""])[0]
-        if desktop_apply_preview is not None and requested_status == "applied":
+        if (desktop_apply_preview is not None or real_apply is not None) and requested_status == "applied":
             raise HTTPException(status_code=403, detail="Use the Apply preview confirmation.")
         if triage_enabled:
             if requested_status not in triage_labels:
@@ -1060,7 +1085,7 @@ def create_app(
                     )
                 else:
                     connection.execute("DELETE FROM desktop_triage WHERE job_id=?", (job_id,))
-                if repository.update_status(job_id, target, expected_status=expected) is None:
+                if legacy_write(job_id, target, expected_status=expected) is None:
                     raise HTTPException(status_code=409, detail="This job changed. Refresh and try again.")
             if request.headers.get("accept") == "application/json":
                 return JSONResponse({"stage": requested_status, "status": target})
@@ -1073,7 +1098,7 @@ def create_app(
                                     status_code=status.HTTP_303_SEE_OTHER)
         if requested_status not in JOB_STATUSES:
             raise HTTPException(status_code=400, detail="Unknown job status")
-        if repository.update_status(job_id, requested_status) is None:
+        if (legacy_write(job_id, requested_status, expected_status=form.get("expected_status", [""])[0]) if real_apply is not None else repository.update_status(job_id, requested_status)) is None:
             raise HTTPException(status_code=404, detail="Job not found")
         return RedirectResponse(url=f"/jobs/{job_id}?updated=1", status_code=status.HTTP_303_SEE_OTHER)
 
@@ -1276,8 +1301,10 @@ def _detail_response(request: Request, job: JobPosting, **context: object):
             "statuses": JOB_STATUSES,
             "desktop_triage": request.app.state.desktop_triage,
             "desktop_apply_preview": request.app.state.desktop_apply_preview,
-            "desktop_apply_record": (request.app.state.desktop_apply_preview.latest(job)
-                                     if request.app.state.desktop_apply_preview is not None else None),
+            "desktop_apply_workflow": request.app.state.desktop_apply_workflow,
+            "real_apply": request.app.state.real_apply is not None,
+            "desktop_apply_record": (request.app.state.desktop_apply_workflow.latest(job)
+                                     if request.app.state.desktop_apply_workflow is not None else None),
             "posting_preview": (summarize_posting(job.description, job.requirements)
                                 if request.app.state.desktop_triage else None),
             "triage_labels": request.app.state.desktop_triage_labels,

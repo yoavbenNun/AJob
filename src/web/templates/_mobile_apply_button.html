@@ -1,3 +1,3 @@
-{% if mobile_apply_preview and mobile_apply_preview.can_apply(job) %}
+{% if mobile_apply_workflow and mobile_apply_workflow.can_apply(job) %}
 <div class="mobile-apply-action"><button type="button" class="primary-button mobile-apply-open" data-mobile-apply-open data-job-id="{{ job.id }}" data-job-title="{{ job.title }}" data-company="{{ job.company }}" data-expected-status="{{ job.status }}" data-csrf="{{ mobile_apply_tokens[job.id] }}" aria-haspopup="dialog">Apply<span aria-hidden="true">→</span></button></div>
 {% endif %}
