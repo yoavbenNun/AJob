@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, urlsplit
 import hashlib
 import hmac
 import json
@@ -1198,9 +1198,8 @@ def _application_response(
 
 
 def _linkedin_people_url(job: JobPosting) -> str:
-    return "https://www.linkedin.com/search/results/people/?" + urlencode(
-        {"keywords": f"{job.company} {job.title}"}
-    )
+    from src.web.linkedin_people import linkedin_people_url
+    return linkedin_people_url(job)
 
 
 def _external_job_link(value: str) -> str | None:

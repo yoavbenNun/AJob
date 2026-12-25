@@ -45,7 +45,7 @@
     <div class="detail-job-meta">
       {% if not status_enabled %}<span class="chip{% if job.status == 'new' %} new-chip{% endif %}">{{ job.status|capitalize }}</span>{% endif %}
       {% if employer_link %}<a class="job-quick job-quick-official detail-official" href="{{ employer_link }}" rel="noreferrer noopener"><span>Original posting</span></a>{% endif %}
-    <a class="job-quick job-quick-people detail-people" href="https://www.linkedin.com/search/results/people/?{{ {'keywords': job.company ~ ' ' ~ job.title}|urlencode }}" rel="noopener noreferrer" aria-label="Find People on LinkedIn" title="Find People on LinkedIn">
+    <a class="job-quick job-quick-people detail-people" href="{{ linkedin_people_url(job) }}" rel="noopener noreferrer" aria-label="Find People on LinkedIn" title="Find People on LinkedIn">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m2-14a3 3 0 0 1 0 6m1 2a4 4 0 0 1 3 4v2"/></svg>
     </a>
     </div>
