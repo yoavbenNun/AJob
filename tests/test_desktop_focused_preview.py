@@ -145,11 +145,24 @@ def test_focused_browser_selection_layout_and_milestones(focused):
                 progress.get_by_role("checkbox",name="2. Contact replied").check()
                 expect(progress.get_by_role("checkbox",name="2. Contact replied")).to_be_checked()
                 expect(progress.get_by_role("checkbox",name="2. Contact replied")).to_be_disabled()
+                # A disabled checkbox alone is optimistic while the POST is pending.
+                # The timestamp is rendered only by the authoritative fragment.
+                expect(progress.locator("label:has([data-milestone='contact_replied']) time")).to_have_count(1)
+                expect(progress.locator("label:has([data-milestone='referral_email_received']) time")).to_have_count(1)
+                expect(progress.locator(".desktop-apply-progress-message")).to_have_text("")
+                record = store.latest(store.repository.get_by_id(second))
+                assert record["confirmed_at"] and record["contact_replied_at"] and record["referral_email_received_at"]
+                expect(progress.locator("label:has([data-milestone='contact_replied']) time")).to_have_attribute("datetime", record["contact_replied_at"])
                 expect(progress.locator("[data-apply-stage]")).to_have_text("Stage 3")
                 assert page.evaluate("window.demoMarker")==42
                 assert not errors
                 if screenshot_dir:
                     page.screenshot(path=str(target/"focused-applied.png"),full_page=True)
+                # An intentional reload proves both independent milestones survive.
+                page.reload()
+                expect(progress.locator("[data-apply-stage]")).to_have_text("Stage 3")
+                expect(progress.locator("label:has([data-milestone='contact_replied']) time")).to_have_attribute("datetime", record["contact_replied_at"])
+                expect(progress.locator("label:has([data-milestone='referral_email_received']) time")).to_have_attribute("datetime", record["referral_email_received_at"])
             finally:
                 browser.close()
     finally:
