@@ -2,7 +2,7 @@
 <div data-focused-workspace data-focused-url="{{ focused_url(job_id=selected_job.id if selected_job else none) }}" data-relevance="{{ relevance }}">
   <nav class="focused-tabs stats-grid" aria-label="Application status">
     {% for stage, label in triage_labels.items() %}
-    <a class="stat-card stat-card-link triage-target{% if relevance == stage %} stat-card--accent{% endif %}" href="{{ focused_url(stage=stage) }}" data-focused-nav data-focused-stage="{{ stage }}"{% if relevance == stage %} aria-current="page"{% endif %}><span>{{ label }}</span><strong>{{ dashboard_stats[stage] }}</strong><small>{{ {'relevant':'Israel and remote','possible':'Check eligibility','reviewed':'Decisions in progress','applied':'Applications tracked'}[stage] }}</small></a>
+    <a class="stat-card stat-card-link triage-target{% if relevance == stage %} stat-card--accent{% endif %}" href="{{ focused_url(stage=stage) }}" data-focused-nav data-focused-stage="{{ stage }}"{% if relevance == stage %} aria-current="page"{% endif %}><span>{{ label }}</span><strong>{{ dashboard_stats[stage] }}</strong></a>
     {% endfor %}
   </nav>
   <div class="focused-grid">
@@ -19,7 +19,7 @@
             <span class="focused-row-title"><strong>{{ row.title }}</strong><small>{{ row.company }}</small></span>
             <span class="focused-row-score">{% if score %}<strong>{{ score.score }}</strong><small>match</small>{% else %}<small>Not calculated</small>{% endif %}</span>
             <span class="focused-row-location">{{ row.location }}</span>
-            <span class="focused-row-badge status status--{{ row.status }}">{{ triage_labels.get(row_stage, 'Unassigned') }}{% if record %} · Stage {{ record.stage }}{% endif %}</span>
+            {% if relevance == 'all' or row_stage != relevance or record %}<span class="focused-row-badge status status--{{ row.status }}">{{ triage_labels.get(row_stage, 'Unassigned') }}{% if record %} · Stage {{ record.stage }}{% endif %}</span>{% endif %}
             {% if score %}<span class="focused-row-meter fit-meter" role="progressbar" aria-label="Synthetic match score" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ score.score }}"><span style="width:{{ score.score }}%"></span></span>{% endif %}
           </a>
           {% if row.status != 'applied' %}<span class="focused-grip triage-grip" draggable="true" title="Drag this role to a status" aria-label="Drag this role to another status" role="img">&#8230;</span>{% endif %}
@@ -46,6 +46,7 @@
         <div class="detail-stage-group" role="group" aria-label="Application status">{% for key in ('relevant', 'possible', 'reviewed') %}<button class="detail-stage-button" type="submit" name="status" value="{{ key }}" aria-pressed="{{ 'true' if stage == key else 'false' }}"{% if stage == key %} disabled{% endif %}>{{ {'relevant':'Relevant','possible':'Needs Review','reviewed':'Reviewed'}[key] }}</button>{% endfor %}</div>
         <small>{% if stage == 'applied' %}Applied{% else %}Current status{% endif %}</small>
       </form>
+      <div class="focused-detail-footer focused-actions-bar" aria-label="Job actions">{% set original, linkedin = desktop_card_links[job.id] %}{% if original %}<a class="desktop-card-original" href="{{ original }}" target="_blank" rel="noopener noreferrer" aria-label="Open original posting for {{ job.title }}">Open original posting</a>{% endif %}<a class="desktop-card-linkedin" href="{{ linkedin }}" target="_blank" rel="noopener noreferrer" aria-label="Find people on LinkedIn for {{ job.title }}" title="Find people on LinkedIn"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m2-14a3 3 0 0 1 0 6m1 2a4 4 0 0 1 4 4v2"/></svg></a><button type="button" class="triage-dismiss" data-focused-dismiss data-job-id="{{ job.id }}" data-csrf="{{ csrf_token }}" data-status="{{ job.status }}">Dismiss</button><a href="/jobs/{{ job.id }}" class="focused-full-link">Full detail</a></div>
       <div class="focused-note" id="focused-note-editor" data-focused-note hidden>
         <form action="/jobs/{{ job.id }}/personal-note" method="post" class="note-form" data-focused-note-form data-job-id="{{ job.id }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label for="focused-note-text">Personal note (demo only)</label><textarea name="note" id="focused-note-text" maxlength="2000" rows="4">{{ note }}</textarea>
@@ -70,7 +71,7 @@
           <small>No actual CV is accessed.</small>
         </aside>
       </div>
-      <footer class="focused-detail-footer">{% set original, linkedin = desktop_card_links[job.id] %}{% if original %}<a class="desktop-card-original" href="{{ original }}" target="_blank" rel="noopener noreferrer" aria-label="Open original posting for {{ job.title }}">Open original posting</a>{% endif %}<a class="desktop-card-linkedin" href="{{ linkedin }}" target="_blank" rel="noopener noreferrer" aria-label="Find people on LinkedIn for {{ job.title }}" title="Find people on LinkedIn"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m2-14a3 3 0 0 1 0 6m1 2a4 4 0 0 1 4 4v2"/></svg></a><button type="button" class="triage-dismiss" data-focused-dismiss data-job-id="{{ job.id }}" data-csrf="{{ csrf_token }}" data-status="{{ job.status }}">Dismiss</button><a href="/jobs/{{ job.id }}" class="focused-full-link">Full detail</a></footer>
+
       {% else %}<div class="focused-empty"><h2>No matching jobs</h2><p>Choose another status or All discoveries.</p></div>{% endif %}
     </section>
   </div>

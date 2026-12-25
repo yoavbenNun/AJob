@@ -36,3 +36,26 @@ notes, status moves, dismissal/undo and PDF download use the same isolated
 APIs as the original preview. Use the standard full-detail link as fallback.
 External Add Job imports remain intentionally disabled in the synthetic demo.
 No live deployment, iPhone change, model call, real CV or application.
+
+
+### Third visual iteration: focused, office-grade workstation
+
+- [Linear's design refresh](https://linear.app/now/behind-the-latest-design-refresh):
+  prioritize the task area over navigation. The synthetic preview now has a
+  slim workspace header and compact counted status tabs rather than a decorative
+  hero and four large statistic panels.
+- [Microsoft Fluent 2 layout](https://fluent2.microsoft.design/layout):
+  a consistent spacing ramp and predictable master-detail layout; the row,
+  selected content, command strip and matching evidence align on stable edges.
+- [IBM Carbon data table guidelines](https://www.carbondesignsystem.com/building-blocks/core/components/data-table/guidelines):
+  visible primary action and predictable row density, with duplicated status
+  information suppressed when obvious from the active tab.
+- [Nielsen Norman Group on AI prototyping](https://www.nngroup.com/articles/vague-prototyping/):
+  use a specific, testable interaction model rather than decorating a generic
+  dashboard. The same Apply, notes, status, dismissal, PDF and milestone flows
+  remain in the synthetic fixture; the revised hierarchy puts the original
+  posting and decision actions near the selected role, not below the fold.
+
+The real AJob logo, controls, action/link classes and typography remain
+shared; only focused preview layout and presentation change. Like the existing
+desktop app, this preview is light-only rather than inventing a new dark theme.

@@ -80,8 +80,15 @@ def test_focused_browser_selection_layout_and_milestones(focused):
                 expect(original).to_have_text("Open original posting")
                 assert original.evaluate("(a) => getComputedStyle(a).textDecorationLine") == "underline"
                 assert original.evaluate("(a) => getComputedStyle(a).color") == "rgb(39, 98, 115)"
-                expect(page.locator(".stat-card--accent")).to_have_attribute("aria-current", "page")
+                active_tab=page.locator(".stat-card--accent")
+                expect(active_tab).to_have_attribute("aria-current", "page")
+                assert active_tab.evaluate("(a) => getComputedStyle(a).backgroundColor") == "rgb(255, 255, 255)"
+                assert active_tab.locator("span").evaluate("(s) => getComputedStyle(s).color") == "rgb(23, 61, 86)"
                 expect(detail.locator("a.desktop-card-linkedin svg")).to_have_count(1)
+                screenshot_dir = os.environ.get("AJOB_FOCUSED_TEST_SCREENSHOTS")
+                if screenshot_dir:
+                    target=Path(screenshot_dir)
+                    target.mkdir(parents=True,exist_ok=True)
                 for width in (1440, 1280, 1024, 600):
                     page.set_viewport_size({"width":width,"height":800 if width == 1280 else 900})
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -90,8 +97,11 @@ def test_focused_browser_selection_layout_and_milestones(focused):
                     assert left and right
                     if width >= 1024:
                         assert left["x"]+left["width"] <= right["x"]+1
+                        assert original.bounding_box()["y"] < (800 if width == 1280 else 900)
                     else:
                         assert left["y"]+left["height"] <= right["y"]+1
+                    if screenshot_dir and width in (1024,600):
+                        page.screenshot(path=str(target/f"focused-desktop-{width}.png"),full_page=True)
                 page.set_viewport_size({"width":1440,"height":900})
                 screenshot_dir = os.environ.get("AJOB_FOCUSED_TEST_SCREENSHOTS")
                 if screenshot_dir:

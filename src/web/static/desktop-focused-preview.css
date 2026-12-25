@@ -108,3 +108,95 @@
  .focused-detail { padding:.9rem; }
  .focused-detail-footer { margin-top:.85rem; }
 }
+/* Iteration 3: quiet command surface, efficient list/detail work, and
+   purposeful hierarchy. All changes remain within the explicit preview. */
+.focused-page { background:#eef2f6; }
+.focused-shell { max-width:1424px; padding-inline:clamp(1rem,2.5vw,2.6rem); }
+.focused-shell .app-bar { min-height:64px; border-color:#d7e0e8; }
+.focused-shell .brand-mark { width:36px; height:36px; border-radius:10px; }
+.focused-shell .brand-name { font-size:1.22rem; }
+.focused-command { display:flex; align-items:center; justify-content:space-between; padding:1.15rem 0 .9rem; gap:1rem; }
+.focused-command .eyebrow { font-size:.62rem; margin:0 0 .28rem; color:#60768a; letter-spacing:.08em; }
+.focused-command h1 { color:#20354b; font-size:1.65rem; font-weight:720; line-height:1.2; letter-spacing:-.04em; margin:0; }
+.focused-subtitle { color:var(--muted); font-size:.78rem; margin:.25rem 0 0; }
+.focused-command-state { color:var(--muted); font-size:.73rem; display:flex; align-items:center; gap:.5rem; white-space:nowrap; }
+.focused-tabs.stats-grid { grid-template-columns:repeat(4,minmax(0,1fr)); gap:.25rem; background:#f8fafc; padding:.3rem; border:1px solid #d9e2ea; border-radius:11px; margin-bottom:.85rem; }
+.focused-shell .focused-tabs .stat-card { min-height:44px; display:flex; gap:.55rem; justify-content:center; align-items:center; padding:.45rem .65rem; border:1px solid transparent; border-radius:7px; background:transparent; box-shadow:none; transform:none; }
+.focused-shell .focused-tabs .stat-card > span { font-size:.8rem; color:#52677f; }
+.focused-shell .focused-tabs .stat-card > strong { display:inline-grid; place-items:center; min-width:1.45rem; height:1.35rem; border-radius:5px; padding:0 .3rem; background:#e9eef3; color:#476379; font-size:.75rem; font-weight:680; letter-spacing:0; }
+.focused-shell .focused-tabs .stat-card:hover { background:#edf3f7; }
+.focused-shell .focused-tabs a.stat-card.stat-card--accent.triage-target { background:#fff; border-color:#b9ced9; box-shadow:0 2px 5px #1e3f5712, inset 0 -2px 0 #397a85; }
+.focused-shell .focused-tabs .stat-card--accent > span { color:#173d56; font-weight:740; }
+.focused-shell .focused-tabs .stat-card--accent > strong { background:#dce9ed; color:#245969; }
+.focused-grid { gap:.85rem; grid-template-columns:minmax(290px,335px) minmax(0,1fr); }
+.focused-inbox,.focused-detail { border-color:#d8e2eb; border-radius:12px; box-shadow:0 3px 12px #223b5310; min-height:530px; }
+.focused-inbox { position:sticky; top:.75rem; background:#fff; display:flex; flex-direction:column; max-height:calc(100vh - 2rem); }
+.focused-inbox > header { padding:.85rem .9rem .75rem; background:#f9fbfc; border-bottom:1px solid #dbe4ec; }
+.focused-inbox h2 { color:#20354b; font-size:1rem; letter-spacing:-.01em; }
+.focused-inbox header p { font-size:.71rem; margin:.22rem 0 0; }
+.focused-list { overflow-y:auto; min-height:0; }
+.focused-row { border-left:3px solid transparent; border-color:transparent; border-bottom:1px solid #e8eef3; }
+.focused-row.selected,.focused-row.selected:hover { border-left-color:#2c7783; background:#edf5f7; box-shadow:none; }
+.focused-row:hover { background:#f6f8fa; }
+.focused-row>a { padding:.85rem .85rem .8rem .75rem; grid-template-columns:32px minmax(0,1fr) auto; gap:.22rem .6rem; }
+.focused-row-logo { width:32px; height:32px; border-radius:7px; font-size:.8rem; }
+.focused-row-title strong { font-size:.83rem; font-weight:700; }
+.focused-row-score strong { font-size:1.05rem; }
+.focused-row-score small { font-size:.63rem; }
+.focused-row-location { margin-top:.3rem; font-size:.7rem; }
+.focused-row-meter.fit-meter { height:3px; margin:.45rem 0 .1rem; }
+.focused-row-meter.fit-meter span { background:#578092; }
+.focused-row-badge.status { font-size:.64rem; margin-top:.18rem; }
+.focused-grip.triage-grip { left:7px; bottom:4px; font-size:1rem; }
+.focused-inbox footer { background:#fbfcfd; margin-top:auto; padding:.75rem .9rem; border-top:1px solid #e2e9ef; }
+.focused-detail { padding:1.1rem 1.25rem .9rem; }
+.focused-breadcrumb { margin-bottom:.8rem; font-size:.72rem; }
+.focused-detail-heading { grid-template-columns:47px minmax(0,1fr) auto; padding-bottom:.85rem; gap:.7rem; }
+.focused-title-logo { width:47px; height:47px; font-size:1.45rem; border-radius:9px; }
+.focused-detail-heading h2 { font-size:1.4rem; letter-spacing:-.03em; }
+.focused-detail-heading p { font-size:.77rem; margin:.25rem 0 0; }
+.focused-cta .desktop-apply-open { min-height:40px; min-width:96px; }
+.focused-status-form.detail-stage-form { padding:.3rem 0; }
+.focused-actions-bar { margin:0; padding:.35rem 0; border-top:0; border-bottom:1px solid var(--ui-border); min-height:44px; }
+.focused-actions-bar .desktop-card-linkedin { order:1; margin-left:auto; inline-size:2rem; block-size:2rem; }
+.focused-actions-bar .triage-dismiss { order:2; }
+.focused-actions-bar .focused-full-link { order:3; }
+.focused-detail-body { padding-top:1rem; grid-template-columns:minmax(0,1fr) minmax(190px,225px); gap:1.15rem; }
+.focused-copy h3,.focused-match h3 { font-size:.98rem; }
+.focused-copy h3:not(:first-child) { margin-top:1.25rem; }
+.focused-copy p,.focused-copy li { font-size:.84rem; line-height:1.65; }
+.focused-review { border-radius:9px; background:#fffcf5; margin:1.1rem 0; }
+.focused-match { border-radius:10px; padding:.85rem; background:#f8fafc; }
+.focused-match .match-score-card { min-height:0; margin:.35rem 0 .55rem; display:flex; justify-content:flex-start; align-items:baseline; gap:.35rem; padding:0; color:#27445c; border:0; background:none; box-shadow:none; }
+.focused-match .match-score-card strong { color:#27445c; font-size:2.1rem; }
+.focused-match .match-score-card span { color:var(--muted); font-size:.74rem; }
+.focused-match .fit-meter { margin:0 0 .75rem; height:5px; }
+.focused-match h4 { margin:.85rem 0 .35rem; font-size:.69rem; }
+.focused-match p,.focused-match small { font-size:.73rem; }
+.focused-match .eligibility-badge { font-size:.72rem; }
+.focused-detail .desktop-apply-record { margin-top:1.15rem; }
+@media(max-width:1100px) {
+ .focused-grid { grid-template-columns:minmax(255px,31%) minmax(0,1fr); }
+ .focused-detail { padding:1rem; }
+ .focused-detail-heading { grid-template-columns:42px minmax(0,1fr) auto; }
+ .focused-detail-heading h2 { font-size:1.25rem; }
+ .focused-title-logo { width:42px;height:42px; }
+ .focused-detail-body { grid-template-columns:minmax(0,1fr) minmax(170px,190px);gap:.75rem; }
+}
+@media(max-width:900px) {
+ .focused-detail-heading { grid-template-columns:42px minmax(0,1fr); }
+ .focused-detail-body { grid-template-columns:1fr; }
+ .focused-cta { grid-column:2; }
+}
+@media(max-width:730px) {
+ .focused-shell { padding-inline:.75rem; }
+ .focused-shell .app-bar { min-height:60px; }
+ .focused-command { padding:.85rem 0 .65rem; gap:.5rem; }
+ .focused-command h1 { font-size:1.4rem; }
+ .focused-tabs.stats-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .focused-grid { grid-template-columns:1fr; }
+ .focused-inbox { position:static; max-height:none; }
+ .focused-inbox,.focused-detail { min-height:0; }
+ .focused-detail { padding:.8rem; }
+ .focused-actions-bar { gap:.35rem .7rem; }
+}
