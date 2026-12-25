@@ -709,6 +709,9 @@ reusable lesson appears.
   only immutable listing evidence and the active local resume's verified file
   revision in memory. A no-browser launcher does not need a browser-open delay.
 
+- Manual application milestones are independently attested facts, not implied
+  by a later step. Bind each immutable timestamp to the confirmed job/artifact
+  and current Applied status; reject replays and retain evidence on status moves.
 - Native TCP enumeration is positive evidence only: compare IPv4 and IPv6
   ALL tables against CIM, preserve both state 0 and 2, deduplicate positive
   PIDs, fall back on empty/error, and never drop ambiguous owners or weaken

@@ -62,6 +62,7 @@
         item.disabled = item === active;
       }
       showSuccess();
+      if (document.querySelector('.desktop-apply-dialog')) window.location.reload();
     } catch {
       error.textContent = "Could not confirm the save. Refresh to check the current status.";
       error.hidden = false;
