@@ -103,7 +103,8 @@ def test_preview_boundary_and_default_off(demo):
 
 
 @pytest.mark.parametrize("width,height", [(390,844),(430,932)])
-def test_real_headless_mobile_sheet_and_keyboard_resize(demo,width,height):
+@pytest.mark.parametrize("theme", ["light","dark"])
+def test_real_headless_mobile_sheet_and_keyboard_resize(demo,width,height,theme):
     store, app, _ = demo
     listener=socket.socket(); listener.bind(("127.0.0.1",0)); port=listener.getsockname()[1]
     origin=f"http://127.0.0.1:{port}"
@@ -120,11 +121,14 @@ def test_real_headless_mobile_sheet_and_keyboard_resize(demo,width,height):
                 pytest.skip("Chromium not installed")
             browser=pw.chromium.launch(headless=True,channel=channel)
             try:
-                page=browser.new_page(viewport={"width":width,"height":height},is_mobile=True,has_touch=True,accept_downloads=True)
+                page=browser.new_page(viewport={"width":width,"height":height},is_mobile=True,has_touch=True,accept_downloads=True,color_scheme=theme)
                 page.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
                 page.goto(origin+"/?view=matches")
                 # Current real mobile CSS and original active tab retained.
                 expect(page.locator(".views [aria-current=page]")).to_have_text("Relevant Roles")
+                # Validate legibility against actual existing theme surfaces.
+                ratio=page.evaluate("""() => { const css=getComputedStyle(document.documentElement); const l=h=>{let c=h.trim().slice(1).match(/../g).map(x=>parseInt(x,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return .2126*c[0]+.7152*c[1]+.0722*c[2]}; const r=(a,b)=>(Math.max(a,b)+.05)/(Math.min(a,b)+.05);return {body:r(l(css.getPropertyValue(\"--ink\")),l(css.getPropertyValue(\"--surface\"))),muted:r(l(css.getPropertyValue(\"--muted\")),l(css.getPropertyValue(\"--surface\"))),checked:r(l(css.getPropertyValue(\"--on\")),l(css.getPropertyValue(\"--accent\")))} }""")
+                assert min(ratio.values())>=4.5, ratio
                 page.locator("[data-mobile-apply-open]").click()
                 sheet=page.locator(".mobile-apply-sheet")
                 expect(sheet).to_be_visible()
@@ -144,6 +148,11 @@ def test_real_headless_mobile_sheet_and_keyboard_resize(demo,width,height):
                 assert bounds["y"]>=0 and bounds["y"]+bounds["height"]<=height+1
                 for control in sheet.locator("button:visible,a:visible,input[name=contact]:visible,label.mobile-apply-check").all():
                     size=control.bounding_box(); assert size["width"]>=44 and size["height"]>=44
+                page.evaluate("document.documentElement.style.fontSize='150%'")
+                assert sheet.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+                sheet.locator("[data-mobile-apply-confirm]").scroll_into_view_if_needed()
+                assert sheet.locator("[data-mobile-apply-confirm]").bounding_box()["height"]>=43.99
+                page.evaluate("document.documentElement.style.fontSize=''")
                 with page.expect_download() as saved:
                     sheet.get_by_role("link",name="Download PDF").click()
                 assert saved.value.suggested_filename.endswith(".pdf")
@@ -156,6 +165,7 @@ def test_real_headless_mobile_sheet_and_keyboard_resize(demo,width,height):
                 referral=page.get_by_role("checkbox",name="Official referral email")
                 expect(reply).to_have_attribute("aria-checked","false")
                 expect(referral).to_have_attribute("aria-checked","false")
+                expect(page.locator(".mobile-apply-count")).to_have_text("1 of 3 confirmed")
                 for control in (reply,referral):
                     box=control.bounding_box(); assert box["width"]>=43.99 and box["height"]>=43.99  # Browser subpixel rounding
                 # A server error never marks the circle or starts the success effect.
@@ -172,6 +182,7 @@ def test_real_headless_mobile_sheet_and_keyboard_resize(demo,width,height):
                 expect(referral).to_have_attribute("aria-checked","true")
                 expect(reply).to_have_attribute("aria-checked","false")
                 expect(reply).to_be_enabled()
+                expect(page.locator(".mobile-apply-count")).to_have_text("2 of 3 confirmed")
                 expect(page.locator(".just-recorded")).to_have_count(1)
                 animation=page.locator(".just-recorded .mobile-apply-milestone-mark").evaluate("e=>getComputedStyle(e).animationName")
                 assert animation == ("none" if width == 430 else "mobile-apply-confirmed")

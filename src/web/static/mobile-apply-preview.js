@@ -12,6 +12,10 @@
     generate.disabled = busy || !contact.value.trim();
     check.disabled = busy || !artifact;
     apply.disabled = busy || !artifact || !contact.value.trim() || !check.checked;
+    generate.classList.toggle("primary-button", !artifact && !!contact.value.trim());
+    generate.classList.toggle("secondary-button", !!artifact || !contact.value.trim());
+    apply.classList.toggle("primary-button", !!artifact);
+    apply.classList.toggle("secondary-button", !artifact);
     contact.readOnly = confirming;
     cancels.forEach(button => { button.disabled = confirming; });
     form.setAttribute("aria-busy", String(busy));
