@@ -35,7 +35,7 @@ def test_sparse_page_has_search_and_no_empty_requirements(tmp_path):
     assert response.text.count('https://www.linkedin.com/search/results/people/?') == 1
     assert 'target="_blank" rel="noopener noreferrer"' in response.text
     assert 'No verified LinkedIn contacts' not in response.text
-    assert 'keywords=%22A+%26+B%22+AND+%22C%2B%2B%22+AND+%28engineer+OR+lead+OR+manager+OR+senior%29' in response.text
+    assert 'keywords=%22A+%26+B%22+AND+%22C%2B%2B%22+AND+%28senior+OR+lead+OR+manager+OR+principal%29' in response.text
 
 
 def test_detailed_and_nonstandard_text_stays_source_based():

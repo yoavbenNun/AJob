@@ -11,7 +11,7 @@ from src.web.app import create_app
 from src.web.linkedin_people import referral_keywords, linkedin_people_url
 from src.web.mobile import MobileAccess, create_mobile_app
 
-DOMAIN_ROLES = "(engineer OR lead OR manager OR senior)"
+DOMAIN_ROLES = "(senior OR lead OR manager OR principal)"
 GENERIC_ROLES = "(senior OR lead OR manager OR staff OR principal)"
 
 

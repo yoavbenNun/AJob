@@ -45,9 +45,11 @@ _DOMAINS = (
 _PATTERNS = tuple((term, re.compile(pattern, re.IGNORECASE)) for term, pattern in _DOMAINS)
 # LinkedIn consumer search limits Boolean operators; these queries use at most
 # five. See linkedin.com/help/linkedin/answer/a524335 and /a524411.
-# Engineer covers senior/staff/principal engineers in the relevant discipline;
-# lead/manager/senior can also find relevant team members without that exact title.
-_DOMAIN_ROLES = "(engineer OR lead OR manager OR senior)"
+# Avoid a generic engineer alternative: profile keywords may include intern
+# engineer. Domain plus positive seniority terms narrows toward referral contacts,
+# but does not prove current role or team. The domain query stays within five
+# operators; generic company-only fallback can include staff as a fifth role.
+_DOMAIN_ROLES = "(senior OR lead OR manager OR principal)"
 _GENERIC_ROLES = "(senior OR lead OR manager OR staff OR principal)"
 
 
