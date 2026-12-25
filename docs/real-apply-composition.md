@@ -98,3 +98,18 @@ Tests demonstrate policy and functional integration only on fictional PDFs,
 fake model and isolated stores. No actual credential or network request, no
 actual CV generation, no live state change, and no physical iPhone verification
 is performed by this code-only rehearsal.
+
+## Resume instead of paying twice
+
+Opening Apply first performs an authenticated read-only resume lookup. A
+completed, unconfirmed artifact is tied to one canonical job identity, exact
+content/status, current approved original digest and its saved contact. Even
+a different operation ID returns the existing ready artifact for matching
+input, without calling the renderer or model again. Both UIs show the saved
+contact, require downloading/reviewing the PDF, and support confirmation.
+A mismatched contact, stale original/posting, or ambiguous old artifacts require
+explicit owner review; there is no automatic discard or regeneration option.
+An uncertain generation or confirmation is visible in the same workflow as
+pending and blocks further charges/writes; do not infer success from status
+alone. A confirmed historical artifact stays available even after the original
+CV is updated. No PDF or job history is automatically deleted.

@@ -247,7 +247,57 @@ class ApplyStore:
     def _decode_contact(self, row):
         return _contact(self.protector.open(row["contact"]).decode("utf-8"))
 
-    def generate(self, job: JobSnapshot, contact, operation_id, *, read_job, render):
+    def _resumable_rows(self, db, key):
+        rows = db.execute("""SELECT * FROM artifacts WHERE job_key=?
+                          AND generation_state IN ('ready','generating') LIMIT 2""", (key,)).fetchall()
+        if len(rows) > 1:
+            # Older or inconsistent stores may contain multiple completed
+            # artifacts. Never choose silently or reserve another paid call.
+            raise Conflict("Multiple artifacts require explicit owner recovery.")
+        return rows[0] if rows else None
+
+    @staticmethod
+    def _verify_original(digest, verify_original):
+        if verify_original is not None and verify_original(digest) is not True:
+            raise Conflict("Original resume changed. Owner review required.")
+
+    def _ready_for_job(self, row, job, verify_original=None):
+        if row["content_digest"] != job.content_sha256 or row["expected_status"] != job.status or job.status not in OPEN:
+            raise Conflict("Job changed. Owner review required before generating again.")
+        self._verify_original(row["original_digest"], verify_original)
+        self._decode_pdf(row)
+
+    def resume(self, job: JobSnapshot, *, read_job, verify_original=None):
+        """Read-only owner route: discover existing ready/pending work without spending."""
+        with self._transaction() as db:
+            self._same_job(job, read_job)
+            key = job.identity()
+            active = self._active(db, key)
+            if active:
+                if active["state"] == "pending":
+                    return {"state": "pending_confirmation"}
+                return {"state": "confirmed"}
+            row = self._resumable_rows(db, key)
+            if row:
+                if row["generation_state"] == "generating":
+                    return {"state": "pending_generation"}
+                self._ready_for_job(row, job, verify_original)
+                return {"state": "ready", "artifact_id": row["artifact_id"],
+                        "contact": self._decode_contact(row)}
+            if job.status not in OPEN:
+                raise Conflict("Job cannot be applied to.")
+            return {"state": "empty"}
+
+    def workflow_visible(self, job: JobSnapshot):
+        # Keep modal entry available for open jobs and an unresolved Applied
+        # confirmation. This is not authority to render or mutate status.
+        with self._transaction() as db:
+            active = self._active(db, job.identity())
+            if active:
+                return active["state"] == "pending"
+            return job.status in OPEN
+
+    def generate(self, job: JobSnapshot, contact, operation_id, *, read_job, render, verify_original=None):
         """Generate once; render(snapshot)->PreparedPDF. No contact passed to renderer."""
         key, contact, operation_id = job.identity(), _contact(contact), _op(operation_id)
         if job.status not in OPEN:
@@ -256,18 +306,29 @@ class ApplyStore:
             self._same_job(job, read_job)
             if self._active(db, key):
                 raise Conflict("Application already exists or is pending.")
+            existing = self._resumable_rows(db, key)
             row = db.execute("SELECT * FROM artifacts WHERE artifact_id=?", (operation_id,)).fetchone()
             if row:
                 if (row["job_key"] != key or row["content_digest"] != job.content_sha256
                         or row["expected_status"] != job.status or self._decode_contact(row) != contact):
                     raise Conflict("Operation belongs to different input.")
                 if row["generation_state"] == "ready":
-                    self._decode_pdf(row)
+                    if existing is None or existing["artifact_id"] != operation_id:
+                        raise Conflict("Artifact requires owner recovery.")
+                    self._ready_for_job(row, job, verify_original)
                     return operation_id
                 raise Pending("Generation already started or failed. Do not retry this operation.")
-            if db.execute("SELECT 1 FROM artifacts WHERE job_key=? AND generation_state='generating'",
-                          (key,)).fetchone():
-                raise Pending("Generation in progress; wait for its result.")
+            # A new nonce is not permission to pay again. Reuse a verified
+            # ready artifact for this exact job/contact/current source, including
+            # a response lost after the first request was durably committed.
+            row = existing
+            if row:
+                if row["generation_state"] == "generating":
+                    raise Pending("Generation in progress or uncertain; do not retry.")
+                self._ready_for_job(row, job, verify_original)
+                if self._decode_contact(row) != contact:
+                    raise Conflict("Existing contact differs. Resume or request owner recovery.")
+                return row["artifact_id"]
             db.execute("""INSERT INTO artifacts
                        (artifact_id,job_key,content_digest,expected_status,contact,generation_state,created_at)
                        VALUES(?,?,?,?,?,'generating',?)""",
@@ -281,7 +342,7 @@ class ApplyStore:
             with self._transaction() as db:
                 db.execute("""UPDATE artifacts SET generation_state='failed'
                               WHERE artifact_id=? AND generation_state='generating'""", (operation_id,))
-            raise Unavailable("PDF generation did not start. Review before retrying.") from None
+            raise RenderNotStarted("PDF generation did not start. Review before retrying.") from None
         except Exception:
             # A network timeout may conceal an already billed request. Keep
             # the durable generating reservation so a reload/new operation
@@ -289,6 +350,7 @@ class ApplyStore:
             raise Pending("Generation outcome uncertain; do not retry.") from None
         try:
             result = _checked_pdf(raw_result)
+            self._verify_original(result.original_sha256, verify_original)
             with self._transaction() as db:
                 self._same_job(job, read_job)
                 if self._active(db, key):
@@ -307,12 +369,17 @@ class ApplyStore:
             raise Unavailable("PDF generation not completed. Review before retrying.") from None
         return operation_id
 
-    def download(self, job: JobSnapshot, artifact_id):
+    def download(self, job: JobSnapshot, artifact_id, *, verify_original=None):
         with self._transaction() as db:
-            return self._decode_pdf(self._artifact(db, job, artifact_id))
+            row = self._artifact(db, job, artifact_id)
+            active = self._active(db, job.identity())
+            if active and active["state"] == "confirmed" and active["artifact_id"] == artifact_id:
+                return self._decode_pdf(row)
+            self._ready_for_job(row, job, verify_original)
+            return self._decode_pdf(row)
 
     def confirm(self, job: JobSnapshot, contact, artifact_id, operation_id, *,
-                message_sent: bool, read_job, compare_and_set):
+                message_sent: bool, read_job, compare_and_set, verify_original=None):
         """Durable intent -> exactly one CAS attempt -> confirmed only on explicit success.
 
         Callback must perform the canonical status CAS, return True on definite
@@ -337,6 +404,7 @@ class ApplyStore:
                 raise Conflict("Confirmation failed. Refresh before creating a new operation.")
             if job.status not in OPEN or artifact["expected_status"] != job.status:
                 raise Conflict("Job changed. Refresh before applying.")
+            self._verify_original(artifact["original_digest"], verify_original)
             self._same_job(job, read_job)
             if self._active(db, key):
                 raise Conflict("Application already exists or is pending.")
@@ -346,6 +414,7 @@ class ApplyStore:
         # cannot race this callback. Remote DB and local file are not atomic.
         try:
             self._same_job(job, read_job)
+            self._verify_original(artifact['original_digest'], verify_original)
         except Conflict:
             # No CAS attempted; known safe to mark rejected.
             with self._transaction() as db:

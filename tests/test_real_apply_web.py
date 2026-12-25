@@ -25,7 +25,16 @@ class FakeStore:
     def can_apply(self, job):
         return job.status in {"new", "reviewed"} and job.job_id not in self.records
 
-    def generate(self, job, contact, operation_id, *, read_job, render):
+    def workflow_visible(self, job):
+        return self.can_apply(job)
+
+    def resume(self, job, *, read_job, verify_original=None):
+        for artifact, (jid, contact, status) in self.generated.items():
+            if jid == job.job_id and status == job.status:
+                return {'state':'ready','artifact_id':artifact,'contact':contact}
+        return {'state':'empty'}
+
+    def generate(self, job, contact, operation_id, *, read_job, render, verify_original=None):
         if not self.can_apply(job):
             raise ValueError("stale")
         value = self.generated.get(operation_id)
@@ -37,12 +46,12 @@ class FakeStore:
             self.generated[operation_id] = expected
         return operation_id
 
-    def download(self, job, artifact):
+    def download(self, job, artifact, *, verify_original=None):
         if self.generated.get(artifact, (None,))[0] != job.job_id:
             raise ValueError("wrong job")
         return PDF
 
-    def confirm(self, job, contact, artifact_id, operation_id, *, message_sent, read_job, compare_and_set):
+    def confirm(self, job, contact, artifact_id, operation_id, *, message_sent, read_job, compare_and_set, verify_original=None):
         prior = self.records.get(job.job_id)
         if prior:
             if prior.operation_id != operation_id:

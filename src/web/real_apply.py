@@ -14,12 +14,13 @@ _STATES = {"new", "reviewed", "applied"}
 
 
 class RealApplyAdapter:
-    def __init__(self, store, *, read_job, compare_and_set, render, enabled=False, snapshot_from_job=None, available=True):
+    def __init__(self, store, *, read_job, compare_and_set, render, enabled=False, snapshot_from_job=None, available=True, verify_original=None):
         if enabled is not True:
             raise ValueError("Explicit real Apply activation required")
         self.store, self.read_job, self.compare_and_set, self.render = store, read_job, compare_and_set, render
         self.snapshot_from_job = snapshot_from_job
         self.available = available is True
+        self.verify_original = verify_original
 
     def _job(self, job_id):
         if isinstance(job_id, bool) or not isinstance(job_id, int) or not 0 < job_id < 10**18:
@@ -44,10 +45,10 @@ class RealApplyAdapter:
         return snapshot
 
     def can_apply(self, job):
-        if not self.available or job.status not in {"new", "reviewed"}:
+        if not self.available or job.status not in {"new", "reviewed", "applied"}:
             return False
         try:
-            return self.store.can_apply(self._view_snapshot(job))
+            return self.store.workflow_visible(self._view_snapshot(job))
         except Exception:
             return False
 
@@ -94,16 +95,18 @@ class RealApplyAdapter:
         job = self._job(job_id)
         if job.status != fields["expected_status"] and not (action == "confirm" and job.status == "applied" and fields["expected_status"] in {"new", "reviewed"}):
             raise ValueError("Job changed")
+        if action == "resume":
+            return self.store.resume(job, read_job=self.read_job, verify_original=self.verify_original)
         if action == "generate":
             artifact = self.store.generate(job, fields["contact"], fields["operation_id"],
-                read_job=self.read_job, render=self.render)
+                read_job=self.read_job, render=self.render, verify_original=self.verify_original)
             if not _TOKEN.fullmatch(artifact):
                 raise ValueError("Invalid artifact")
             return {"artifact_id": artifact}
         if action == "confirm":
             record = self.store.confirm(job, fields["contact"], fields["artifact_id"],
                 fields["operation_id"], message_sent=fields["message_sent"] == "yes",
-                read_job=self.read_job, compare_and_set=self.compare_and_set)
+                read_job=self.read_job, compare_and_set=self.compare_and_set, verify_original=self.verify_original)
             if record is None or not record.confirmed_at or self._job(job_id).status != "applied":
                 raise ValueError("Confirmation not verified")
             return {"status": "applied"}
@@ -116,7 +119,7 @@ class RealApplyAdapter:
     def pdf(self, job_id, artifact):
         if not _TOKEN.fullmatch(artifact):
             raise ValueError("Invalid artifact")
-        payload = self.store.download(self._job(job_id), artifact)
+        payload = self.store.download(self._job(job_id), artifact, verify_original=self.verify_original)
         if not isinstance(payload, bytes) or not payload.startswith(b"%PDF-") or len(payload) > 20_000_000:
             raise ValueError("Invalid PDF")
         return Response(payload, media_type="application/pdf", headers={
@@ -127,7 +130,9 @@ class RealApplyAdapter:
 
 def _error(exc):
     try:
-        from src.applications.shared_apply import Conflict, Pending, Unavailable
+        from src.applications.shared_apply import Conflict, Pending, RenderNotStarted, Unavailable
+        if isinstance(exc, RenderNotStarted):
+            return JSONResponse({"error": "generation_not_started"}, status_code=503)
         if isinstance(exc, Pending):
             return JSONResponse({"error": "pending_operation"}, status_code=409)
         if isinstance(exc, Conflict):
@@ -144,6 +149,7 @@ def _error(exc):
 def routes(adapter, *, origin, token):
     """Exact owner/origin is enforced by app boundary plus per-route form checks."""
     expected = {
+        "resume": {"expected_status", "csrf_token"},
         "generate": {"contact", "expected_status", "csrf_token", "operation_id"},
         "confirm": {"contact", "artifact_id", "expected_status", "csrf_token", "operation_id", "message_sent", "pdf_reviewed"},
         "milestone": {"artifact_id", "expected_status", "csrf_token", "milestone", "recorded"},

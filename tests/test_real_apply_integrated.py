@@ -68,6 +68,13 @@ def test_shared_actual_apply_routes_and_stage_across_apps(tmp_path, monkeypatch)
     assert desktop.post(path+"/generate",data=fields,headers={"origin":D}).json()=={"artifact_id":g}
     assert desktop.post(path+"/generate",data=fields,headers={"origin":D}).status_code==200
     assert renders==[one]
+    resume={"expected_status":"new","csrf_token":token(mobile,one)}
+    assert mobile.post(path+"/resume",data=resume,headers={"origin":M}).json()=={
+        "state":"ready","artifact_id":g,"contact":"Synthetic Person"}
+    assert mobile.post(path+"/resume",data=resume,headers={"origin":"https://evil.test"}).status_code==403
+    assert mobile.post(path+"/resume",data={**resume,"csrf_token":"bad"},headers={"origin":M}).status_code==403
+    assert mobile.post(path+"/generate",data={**fields,"csrf_token":resume["csrf_token"],"operation_id":"3"*32},headers={"origin":M}).json()=={"artifact_id":g}
+    assert renders==[one]
     assert mobile.get(path+"/pdf/"+g).content==pdf
     assert mobile.get(f"/jobs/{two}/apply/pdf/{g}").status_code==404
     confirm={**fields,"csrf_token":token(mobile,one),"operation_id":c,"artifact_id":g,"message_sent":"yes","pdf_reviewed":"yes"}
@@ -93,8 +100,11 @@ def test_shared_actual_apply_routes_and_stage_across_apps(tmp_path, monkeypatch)
     path2=f"/jobs/{two}/apply/generate"
     second={"contact":"Synthetic Person","expected_status":"new","csrf_token":token(desktop,two),"operation_id":"4"*32}
     assert desktop.post(path2,data=second,headers={"origin":D}).status_code==409
-    # The backend may hide Apply when reserved, so use the earlier authenticated
-    # desktop token and next call from the same owner; no render replay.
+    # Pending generation stays visible after reload; no second render from
+    # either dashboard or a fresh nonce.
+    assert 'data-desktop-apply-open' in desktop.get(f"/jobs/{two}").text
+    assert mobile.post(f"/jobs/{two}/apply/resume",data={"expected_status":"new","csrf_token":token(mobile,two)},
+                       headers={"origin":M}).json()=={"state":"pending_generation"}
     result=desktop.post(path2,data={**second,"operation_id":"5"*32},headers={"origin":D})
     assert result.status_code==409 and result.json()["error"]=="pending_operation"
     assert renders==[one,two]

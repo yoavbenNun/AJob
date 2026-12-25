@@ -16,7 +16,7 @@
           recorded: "yes", csrf_token: progress.dataset.csrf});
         try {
           const response = await fetch(`/jobs/${encodeURIComponent(progress.dataset.jobId)}/${progress.dataset.applyMode === "real" ? "apply" : "apply-preview"}/milestone`, {
-            method: "POST", credentials: "same-origin", headers: {Accept: "application/json"}, body: fields
+            method: "POST", credentials: "same-origin", headers: {Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded"}, body: fields
           });
           if (!response.ok) throw new Error(response.status === 409
             ? "Progress changed. Refresh to see the current record."
@@ -39,7 +39,7 @@
   const real = dialog.dataset.applyMode === "real";
   const endpoint = real ? "apply" : "apply-preview";
   const newOperation = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2, "0")).join("");
-  let generationOperation, confirmationOperation, downloaded = false;
+  let generationOperation, confirmationOperation, downloaded = false, blocked = false;
   const contact = form.elements.namedItem("contact");
   const check = form.elements.namedItem("message_sent");
   const generate = dialog.querySelector("[data-apply-generate]");
@@ -48,11 +48,11 @@
   const message = dialog.querySelector(".desktop-apply-message");
   let selected, artifact, busy = false, serial = 0;
   function update() {
-    generate.disabled = busy || !contact.value.trim() || (real && !!artifact);
-    check.disabled = busy || !artifact || (real && !downloaded);
-    apply.disabled = busy || !artifact || !contact.value.trim() || !check.checked;
+    generate.disabled = busy || blocked || !contact.value.trim() || (real && !!artifact);
+    check.disabled = busy || blocked || !artifact || (real && !downloaded);
+    apply.disabled = busy || blocked || !artifact || !contact.value.trim() || !check.checked;
     form.setAttribute("aria-busy", String(busy));
-    if (real) { contact.readOnly = busy; }
+    if (real) { contact.readOnly = busy || blocked || !!artifact; }
   }
   function invalidate() {
     artifact = null; downloaded = false;
@@ -68,33 +68,72 @@
   }
   async function post(path, body) {
     const response = await fetch(`/jobs/${encodeURIComponent(selected.jobId)}/${endpoint}/${path}`, {
-      method: "POST", credentials: "same-origin", headers: {Accept: "application/json"}, body
+      method: "POST", credentials: "same-origin", headers: {Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded"}, body
     });
     if (!response.ok) {
+      if (real && response.status === 503) {
+        const failure = await response.json().catch(() => ({}));
+        if (failure.error === "generation_not_started") { generationOperation = undefined; throw new Error("Generation did not start. Correct the setup before trying again."); }
+      }
       if (real && response.status === 409) {
         const failure = await response.json().catch(() => ({}));
-        if (failure.error === "pending_operation") throw new Error("The operation is pending. Do not retry with a new request; check the application record.");
+        if (failure.error === "pending_operation") { blocked = true; throw new Error("The operation is pending. No additional request will be sent; reopen to check its saved state."); }
       }
       if (response.status === 409) throw new Error("Job or artifact changed. Refresh and try again.");
       throw new Error("Could not complete the Apply action. Try again.");
     }
     return response.json();
   }
+  async function restore() {
+    if (!real) return;
+    const request = ++serial;
+    busy = true; blocked = false; update();
+    message.textContent = "Checking for saved application work...";
+    try {
+      const state = await post("resume", new URLSearchParams({expected_status: selected.jobStatus, csrf_token: selected.csrf}));
+      if (request !== serial || !dialog.open) return;
+      if (state.state === "empty") {
+        message.textContent = "";
+      } else if (state.state === "ready" && /^[0-9a-f]{32}$/.test(state.artifact_id)
+                 && typeof state.contact === "string" && state.contact.trim() && state.contact.length <= 120) {
+        contact.value = state.contact;
+        artifact = state.artifact_id;
+        download.href = "/jobs/" + encodeURIComponent(selected.jobId) + "/apply/pdf/" + artifact;
+        download.hidden = false;
+        message.textContent = "Saved PDF found. Download and review it; no new paid request is needed.";
+      } else {
+        blocked = true;
+        message.textContent = state.state === "pending_generation"
+          ? "PDF generation is pending or uncertain. No new request will be sent."
+          : state.state === "pending_confirmation"
+            ? "Application confirmation is pending. Check the saved status with the owner."
+            : "Application already recorded or unavailable. Refresh to check.";
+      }
+    } catch (err) {
+      if (request === serial && dialog.open) {
+        blocked = true;
+        message.textContent = "Could not safely resume this job. No new request will be sent; review the saved application.";
+      }
+    } finally {
+      if (request === serial) { busy = false; update(); }
+    }
+  }
   document.querySelectorAll("[data-desktop-apply-open]").forEach(button => {
     button.addEventListener("click", () => {
       serial++;
-      selected = {...button.dataset}; generationOperation = confirmationOperation = undefined;
+      selected = {...button.dataset}; generationOperation = confirmationOperation = undefined; blocked = false;
       busy = false;
       form.reset();
       dialog.querySelector(".desktop-apply-job").textContent = selected.jobTitle;
       invalidate();
       dialog.showModal();
       contact.focus();
+      void restore();
     });
   });
   dialog.querySelector("[data-apply-cancel]").addEventListener("click", () => { if (!real || !busy) dialog.close(); });
-  dialog.addEventListener("close", () => { serial++; busy = false; invalidate(); });
-  contact.addEventListener("input", () => { if (real && busy) return; generationOperation = confirmationOperation = undefined; serial++; busy = false; invalidate(); });
+  dialog.addEventListener("close", () => { serial++; busy = false; blocked = false; invalidate(); });
+  contact.addEventListener("input", () => { if (real && (busy || artifact || blocked)) return; generationOperation = confirmationOperation = undefined; serial++; busy = false; blocked = false; invalidate(); });
   check.addEventListener("change", update);
   download.addEventListener("click", () => { if (real && artifact) { downloaded = true; update(); } });
   generate.addEventListener("click", async () => {

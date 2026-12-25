@@ -261,7 +261,8 @@ def test_store_payload_encrypted_and_pdf_integrity_fail_closed(setup):
 def test_milestones_only_confirmed_same_artifact(setup):
     d,m,job,jobs,read,render,cas,pdf,renders,calls=setup
     d.generate(job,"Demo",G1,read_job=read,render=render)
-    d.generate(job,"Demo",G2,read_job=read,render=render)
+    assert d.generate(job,"Demo",G2,read_job=read,render=render)==G1
+    assert renders==[job]
     with pytest.raises(Conflict):
         m.record_milestone(job,G1,"contact_replied",recorded=True,read_job=read)
     d.confirm(job,"Demo",G1,C1,message_sent=True,read_job=read,compare_and_set=cas)
@@ -330,3 +331,54 @@ def test_definite_pre_provider_failure_allows_explicit_new_operation(setup):
         m.generate(job,"Demo",G1,read_job=read,render=render)
     assert m.generate(job,"Demo",G2,read_job=read,render=render)==G2
     assert renders==[job]
+
+
+def test_ready_artifact_new_nonce_lost_response_resumes_without_spend(setup):
+    d,m,job,jobs,read,render,cas,pdf,renders,calls=setup
+    digest=sha256(b"synthetic source").hexdigest()
+    same=lambda value:value==digest
+    assert d.resume(job,read_job=read,verify_original=same)=={"state":"empty"}
+    assert d.generate(job,"Demo",G1,read_job=read,render=render,verify_original=same)==G1
+    # The first HTTP response can be lost. A new nonce from a different client
+    # never reserves another generation for the same verified input.
+    assert m.resume(job,read_job=read,verify_original=same)=={"state":"ready","artifact_id":G1,"contact":"Demo"}
+    assert m.generate(job,"Demo",G2,read_job=read,render=render,verify_original=same)==G1
+    assert m.download(job,G1,verify_original=same)==pdf
+    with pytest.raises(Conflict):
+        m.generate(job,"Other Contact",G2,read_job=read,render=render,verify_original=same)
+    assert renders==[job] and not calls
+    assert m.confirm(job,"Demo",G1,C1,message_sent=True,read_job=read,compare_and_set=cas,verify_original=same).stage==1
+    # Historical confirmed artifact remains accessible when master changes later.
+    assert d.download(jobs[1],G1,verify_original=lambda _:False)==pdf
+
+
+@pytest.mark.parametrize("change",["status","content","source_digest"])
+def test_ready_stale_input_cannot_resume_rebill_download_or_confirm(setup,change):
+    d,m,job,jobs,read,render,cas,pdf,renders,calls=setup
+    d.generate(job,"Demo",G1,read_job=read,render=render)
+    if change=="status":
+        jobs[1]=replace(job,status="reviewed")
+    if change=="content":
+        jobs[1]=replace(job,content_sha256="b"*64)
+    current=jobs[1]
+    verify=lambda _:change!="source_digest"
+    for action in (
+        lambda:m.resume(current,read_job=read,verify_original=verify),
+        lambda:m.generate(current,"Demo",G2,read_job=read,render=render,verify_original=verify),
+        lambda:m.download(current,G1,verify_original=verify),
+        lambda:m.confirm(current,"Demo",G1,C1,message_sent=True,read_job=read,compare_and_set=cas,verify_original=verify),
+    ):
+        with pytest.raises(Conflict):
+            action()
+    assert renders==[job] and calls==[]
+
+
+def test_pending_generation_remains_visible_read_only(setup):
+    d,m,job,jobs,read,render,cas,pdf,renders,calls=setup
+    with pytest.raises(Pending):
+        d.generate(job,"Demo",G1,read_job=read,render=lambda _:(_ for _ in ()).throw(TimeoutError()))
+    assert m.workflow_visible(job)
+    assert m.resume(job,read_job=read)=={"state":"pending_generation"}
+    with pytest.raises(Pending):
+        m.generate(job,"Demo",G2,read_job=read,render=render)
+    assert not renders

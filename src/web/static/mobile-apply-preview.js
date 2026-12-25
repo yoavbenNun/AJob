@@ -5,7 +5,7 @@
   const real = sheet.dataset.applyMode === "real";
   const endpoint = real ? "apply" : "apply-preview";
   const newOperation = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2, "0")).join("");
-  let generationOperation, confirmationOperation, downloaded = false;
+  let generationOperation, confirmationOperation, downloaded = false, blocked = false;
   const form = sheet.querySelector("form"), contact = form.elements.namedItem("contact"),
     check = form.elements.namedItem("message_sent"), generate = sheet.querySelector("[data-mobile-apply-generate]"),
     apply = sheet.querySelector("[data-mobile-apply-confirm]"), artifactBox = sheet.querySelector(".mobile-apply-artifact"),
@@ -13,9 +13,9 @@
     cancels = [...sheet.querySelectorAll("[data-mobile-apply-cancel]")];
   let selected = null, artifact = null, busy = false, confirming = false, serial = 0;
   function update() {
-    generate.disabled = busy || !contact.value.trim() || (real && !!artifact);
-    check.disabled = busy || !artifact || (real && !downloaded);
-    apply.disabled = busy || !artifact || !contact.value.trim() || !check.checked;
+    generate.disabled = busy || blocked || !contact.value.trim() || (real && !!artifact);
+    check.disabled = busy || blocked || !artifact || (real && !downloaded);
+    apply.disabled = busy || blocked || !artifact || !contact.value.trim() || !check.checked;
     generate.classList.toggle("primary-button", !artifact && !!contact.value.trim());
     generate.classList.toggle("secondary-button", !!artifact || !contact.value.trim());
     apply.classList.toggle("primary-button", !!artifact);
@@ -23,7 +23,7 @@
     contact.readOnly = confirming;
     cancels.forEach(button => { button.disabled = confirming; });
     form.setAttribute("aria-busy", String(busy));
-    if (real) { contact.readOnly = busy; }
+    if (real) { contact.readOnly = busy || blocked || !!artifact; }
     const current = !contact.value.trim() ? "contact" : !artifact ? "cv" : "confirm";
     const names = ["contact", "cv", "confirm"];
     sheet.querySelectorAll("[data-step]").forEach(node => {
@@ -48,25 +48,63 @@
       headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
       body: new URLSearchParams(body)
     });
+    if (!response.ok && real && response.status === 503) {
+      const failure = await response.json().catch(() => ({}));
+      if (failure.error === "generation_not_started") { generationOperation = undefined; throw new Error("Generation did not start. Correct the setup before trying again."); }
+    }
     if (!response.ok && real && response.status === 409) {
       const failure = await response.json().catch(() => ({}));
-      if (failure.error === "pending_operation") throw new Error("The operation is pending. Do not retry with a new request; check the application record.");
+      if (failure.error === "pending_operation") { blocked = true; throw new Error("The operation is pending. No additional request will be sent; reopen to check its saved state."); }
     }
     if (!response.ok) throw new Error(response.status === 409 ? "Job or artifact changed. Refresh and try again." : "Could not complete the Apply action.");
     return response.json();
+  }
+  async function restore() {
+    if (!real) return;
+    const request = ++serial;
+    busy = true; blocked = false; update();
+    message.textContent = "Checking for saved application work...";
+    try {
+      const state = await post(selected.jobId, "resume", {expected_status: selected.expectedStatus, csrf_token: selected.csrf});
+      if (request !== serial || !sheet.open) return;
+      if (state.state === "empty") {
+        message.textContent = "";
+      } else if (state.state === "ready" && /^[0-9a-f]{32}$/.test(state.artifact_id)
+                 && typeof state.contact === "string" && state.contact.trim() && state.contact.length <= 120) {
+        contact.value = state.contact;
+        artifact = state.artifact_id;
+        download.href = "/jobs/" + encodeURIComponent(selected.jobId) + "/apply/pdf/" + artifact;
+        artifactBox.hidden = false; generate.textContent = "PDF ready";
+        message.textContent = "Saved PDF found. Download and review it; no new paid request is needed.";
+      } else {
+        blocked = true;
+        message.textContent = state.state === "pending_generation"
+          ? "PDF generation is pending or uncertain. No new request will be sent."
+          : state.state === "pending_confirmation"
+            ? "Application confirmation is pending. Check the saved status with the owner."
+            : "Application already recorded or unavailable. Refresh to check.";
+      }
+    } catch (err) {
+      if (request === serial && sheet.open) {
+        blocked = true;
+        message.textContent = "Could not safely resume this job. No new request will be sent; review the saved application.";
+      }
+    } finally {
+      if (request === serial) { busy = false; update(); }
+    }
   }
   document.addEventListener("click", event => {
     const button = event.target.closest("[data-mobile-apply-open]");
     if (!button || !document.body.contains(button)) return;
     event.preventDefault();
-    serial++; selected = {...button.dataset}; generationOperation = confirmationOperation = undefined; busy = confirming = false;
+    serial++; selected = {...button.dataset}; generationOperation = confirmationOperation = undefined; blocked = false; busy = confirming = false;
     form.reset(); invalidate(); sheet.querySelector(".mobile-apply-job").textContent = `${selected.company} · ${selected.jobTitle}`;
-    sheet.showModal(); contact.focus({preventScroll:true});
+    sheet.showModal(); contact.focus({preventScroll:true}); void restore();
   });
   cancels.forEach(button => button.addEventListener("click", () => { if (!real || !busy) sheet.close(); }));
   sheet.addEventListener("cancel", event => { if (confirming || (real && busy)) event.preventDefault(); });
-  sheet.addEventListener("close", () => { serial++; confirming = busy = false; invalidate(); });
-  contact.addEventListener("input", () => { if (real && busy) return; generationOperation = confirmationOperation = undefined; serial++; busy = false; invalidate(); });
+  sheet.addEventListener("close", () => { serial++; confirming = busy = false; blocked = false; invalidate(); });
+  contact.addEventListener("input", () => { if (real && (busy || artifact || blocked)) return; generationOperation = confirmationOperation = undefined; serial++; busy = false; invalidate(); });
   check.addEventListener("change", update);
   download.addEventListener("click", () => { if (real && artifact) { downloaded = true; update(); } });
   generate.addEventListener("click", async () => {

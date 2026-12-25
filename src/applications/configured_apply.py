@@ -273,6 +273,13 @@ class LocalVariantRenderer:
         self.read_canonical_job = read_canonical_job
         self.provider = provider
 
+    def verify_original(self, digest):
+        try:
+            settings, _, source, _ = self.load_mapping()
+            return settings.mapping.source_digest == digest and sha256(source).hexdigest() == digest
+        except Exception:
+            return False
+
     def _current(self, expected):
         job = self.read_canonical_job(expected.job_id)
         _require(job is not None and JobSnapshot.from_canonical_job(job) == expected)
@@ -337,13 +344,14 @@ def compose_real_apply(*, enabled, resume_directory, read_canonical_job, compare
         provider = OpenAIOrderingProvider(ledger, enabled=True)
         renderer = LocalVariantRenderer(loader, read_canonical_job, provider)
         return RealApplyAdapter(store, read_job=read_snapshot, compare_and_set=compare_and_set,
-                                render=renderer, enabled=True, snapshot_from_job=JobSnapshot.from_canonical_job)
+                                render=renderer, enabled=True, snapshot_from_job=JobSnapshot.from_canonical_job,
+                                verify_original=renderer.verify_original)
     except Exception:
         def unavailable(_):
             raise RenderNotStarted(_PUBLIC_FAILURE)
         return RealApplyAdapter(store, read_job=read_snapshot, compare_and_set=compare_and_set,
                                 render=unavailable, enabled=True, available=False,
-                                snapshot_from_job=JobSnapshot.from_canonical_job)
+                                snapshot_from_job=JobSnapshot.from_canonical_job, verify_original=lambda _: False)
 
 
 def provision_reviewed_mapping(raw: bytes, *, resume_directory: Path, owner_reviewed=False):
