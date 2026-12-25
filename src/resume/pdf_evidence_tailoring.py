@@ -12,6 +12,7 @@ from pathlib import Path
 from secrets import token_hex
 import math
 import json
+import os
 import re
 import subprocess
 from typing import Sequence
@@ -256,6 +257,29 @@ def _candidate(source: bytes, prepared: PreparedPdf, plan: OrderingPlan) -> tupl
     return candidate, expected, box, links
 
 
+def _renderer_environment() -> dict[str, str]:
+    """No service secrets or execution search/configuration from the parent.
+
+    Renderer commands use a verified absolute executable. Windows process
+    creation can need SystemRoot for side-by-side assemblies: derive it from
+    the OS itself, not a service environment variable. No TEMP is required
+    because both local PDF commands exchange bytes over stdin/stdout.
+    """
+    if os.name != "nt":
+        return {}
+    try:
+        import ctypes
+        buffer = ctypes.create_unicode_buffer(32768)
+        size = ctypes.windll.kernel32.GetSystemWindowsDirectoryW(buffer, len(buffer))
+        if not 0 < size < len(buffer):
+            raise ValueError("Windows system directory unavailable.")
+        system_root = Path(buffer.value)
+        if not system_root.is_absolute() or not system_root.is_dir():
+            raise ValueError("Windows system directory unavailable.")
+        return {"SystemRoot": str(system_root.resolve(strict=True))}
+    except (AttributeError, OSError, ValueError):
+        raise ValueError("Trusted renderer environment unavailable.") from None
+
 @dataclass(frozen=True, slots=True)
 class PopplerPdfValidator:
     """Explicit locally trusted renderer paths. No input/output files on disk."""
@@ -269,11 +293,14 @@ class PopplerPdfValidator:
         if not executable.is_absolute() or not executable.is_file():
             raise ValueError("Trusted local PDF renderer unavailable.")
         # Subprocess stdin/stdout only: no private file names, arguments, stderr
-        # or shell. Timeout bounds a malformed or unsupported master.
+        # or shell. Do not inherit any service environment or working directory.
+        # Timeout bounds a malformed or unsupported master.
         try:
+            resolved = executable.resolve(strict=True)
             result = subprocess.run(
-                [str(executable), *command], input=source, stdout=subprocess.PIPE,
+                [str(resolved), *command], input=source, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, timeout=15, check=True, shell=False,
+                env=_renderer_environment(), cwd=str(resolved.parent),
             )
         except (OSError, subprocess.SubprocessError):
             raise ValueError("Local PDF layout validation failed.") from None

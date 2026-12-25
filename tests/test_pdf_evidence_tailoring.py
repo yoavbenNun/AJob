@@ -256,3 +256,51 @@ def test_approved_variants_ranked_in_one_request_and_rendered_locally():
     bad=replace(groups[0],variants=(groups[0].variants[0],too_long))
     with pytest.raises(ValueError):
         approve_pdf_variant_mapping(source,groups=(bad,groups[1]),validator=validator,approved=True)
+
+
+def test_renderer_subprocess_does_not_inherit_service_environment(monkeypatch):
+    import os
+    import subprocess
+    from src.resume.pdf_evidence_tailoring import PopplerPdfValidator
+    import sys
+    executable = Path(sys.executable).resolve()
+    forbidden = ("DATABASE_URL", "AJOB_MOBILE_DATABASE_URL", "SUPABASE_SERVICE_ROLE_KEY",
+                 "OPENAI_API_KEY", "PATH", "PYTHONPATH", "POPPLER_DATADIR",
+                 "LD_PRELOAD", "TEMP", "SYSTEMROOT")
+    for key in forbidden:
+        monkeypatch.setenv(key, "synthetic-inheritance-guard")
+    calls = []
+    def fake_run(args, **kwargs):
+        calls.append((args, kwargs))
+        return subprocess.CompletedProcess(args, 0, b"synthetic-output", b"")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    validator = PopplerPdfValidator(executable, executable, executable)
+    assert validator._run(executable, ("-fixture",), b"synthetic", 1024) == b"synthetic-output"
+    args, kwargs = calls[0]
+    assert args == [str(executable.resolve()), "-fixture"]
+    assert kwargs["cwd"] == str(executable.resolve().parent)
+    assert kwargs["shell"] is False
+    assert kwargs["check"] is True
+    assert set(kwargs["env"]) == ({"SystemRoot"} if os.name == "nt" else set())
+    assert "synthetic-inheritance-guard" not in kwargs["env"].values()
+    assert not any(key.casefold() in {value.casefold() for value in forbidden[:-1]}
+                   for key in kwargs["env"])
+    assert kwargs["timeout"] == 15
+
+
+def test_real_renderer_child_cannot_read_service_marker_or_parent_cwd(monkeypatch):
+    import json
+    import sys
+    from src.resume.pdf_evidence_tailoring import PopplerPdfValidator
+    # Actual process launch in every CI environment, with a fake marker rather
+    # than accessing any real credential. Test only the marker and working dir;
+    # do not dump environment variables.
+    executable = Path(sys.executable).resolve()
+    monkeypatch.setenv("AJOB_SYNTHETIC_PRIVATE_MARKER", "fixture-only-value")
+    code = ("import json,os;"
+            "print(json.dumps({'marker_present':'AJOB_SYNTHETIC_PRIVATE_MARKER' in os.environ,"
+            "'cwd':os.getcwd()}))")
+    validator = PopplerPdfValidator(None, executable)
+    result = json.loads(validator._run(executable, ("-I", "-c", code), b"synthetic", 4096))
+    assert result["marker_present"] is False
+    assert Path(result["cwd"]).resolve() == executable.parent.resolve()

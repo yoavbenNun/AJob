@@ -74,3 +74,8 @@ variant in each group, validates the combined output against the original
 source and performs no save or submission. Each group may keep the original.
 The owner's semantic approval, source hash and local privacy rules still
 apply. This is a selection architecture, not an arbitrary generative editor.
+
+Renderer isolation: each trusted absolute executable launches in its own
+resolved directory, with an empty environment on POSIX or only OS-derived
+SystemRoot on Windows. No inherited service/database/API credentials, PATH,
+Python configuration, temporary directory or Poppler override variables.
