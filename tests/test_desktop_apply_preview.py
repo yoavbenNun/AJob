@@ -326,18 +326,43 @@ def test_browser_modal_from_dashboard_and_detail(preview):
                 expect(sent).to_be_disabled()
                 expect(reply).not_to_be_checked()
                 expect(referral).not_to_be_checked()
-                referral.check()
+                detail_url = f"{origin}/jobs/{job_id}"
+                milestone_url = detail_url + "/apply-preview/milestone"
+
+                def confirm_milestone(checkbox, milestone, timestamp_key):
+                    # The checkbox is optimistically checked and all pending controls
+                    # are disabled before the POST. Those properties alone do not
+                    # prove the save or the subsequent same-URL reload completed.
+                    with page.expect_response(lambda response: response.url == milestone_url
+                                              and response.request.method == "POST") as pending_response:
+                        checkbox.check()
+                    response = pending_response.value
+                    # Chromium may discard the response body once the app reloads.
+                    # The rendered and persisted timestamp below proves completion.
+                    assert response.status == 200
+                    timestamp = progress.locator(f'input[data-milestone="{milestone}"] + span time')
+                    expect(timestamp).to_be_visible()
+                    page.wait_for_load_state("load")
+                    expect(page).to_have_url(detail_url)
+                    record = store.latest(store.repository.get_by_id(job_id))
+                    assert record[timestamp_key]
+                    expect(timestamp).to_have_attribute("datetime", record[timestamp_key])
+                    expect(checkbox).to_be_checked()
+                    expect(checkbox).to_be_disabled()
+                    return record
+
+                record = confirm_milestone(referral, "referral_email_received", "referral_email_received_at")
+                assert record["contact_replied_at"] is None
                 expect(progress.locator("[data-apply-stage]")).to_have_text("Stage 3")
-                expect(referral).to_be_disabled()
                 expect(reply).not_to_be_checked()
                 page.goto(origin + "/?relevance=applied")
                 expect(page.locator(f'.job-card[data-job-id="{job_id}"] [data-apply-stage]')).to_have_text("Stage 3")
-                page.goto(f"{origin}/jobs/{job_id}")
-                reply.check()
-                expect(reply).to_be_checked()
-                expect(reply).to_be_disabled()
+                page.goto(detail_url)
+                record = confirm_milestone(reply, "contact_replied", "contact_replied_at")
+                assert record["referral_email_received_at"]
                 expect(progress.locator("[data-apply-stage]")).to_have_text("Stage 3")
                 page.goto(f"{origin}/jobs/{second_id}")
+                expect(page).to_have_url(f"{origin}/jobs/{second_id}")
                 page.locator("[data-desktop-apply-open]").click()
                 expect(dialog).to_be_visible()
                 dialog.get_by_role("button", name="Cancel").click()
