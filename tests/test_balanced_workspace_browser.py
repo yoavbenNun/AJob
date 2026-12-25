@@ -182,7 +182,7 @@ def test_job_detail_linkedin_layout_resume_and_synthetic_previews(browser_worksp
     expect(search).to_have_attribute("target", "_blank")
     expect(search).to_have_attribute("rel", "noopener noreferrer")
     assert parse_qs(urlsplit(search.get_attribute("href")).query) == {
-        "keywords": [f"{job.company} {job.title}"],
+        "keywords": ['"Demo Systems" AND "software" AND (senior OR lead OR manager OR principal)'],
     }
     assert search.bounding_box()["x"] > card.locator("h1").bounding_box()["x"]
     search.focus()
