@@ -41,6 +41,9 @@ class Pending(Conflict):
     pass
 class Unavailable(ApplyError):
     pass
+class RenderNotStarted(Unavailable):
+    """Renderer proves no provider request or spend was attempted."""
+    pass
 
 
 class Protector(Protocol):
@@ -273,7 +276,19 @@ class ApplyStore:
         # Durable reservation precedes any paid work. Avoid holding SQLite lock
         # over the renderer. Process crash means generation remains uncertain.
         try:
-            result = _checked_pdf(render(job))
+            raw_result = render(job)
+        except RenderNotStarted:
+            with self._transaction() as db:
+                db.execute("""UPDATE artifacts SET generation_state='failed'
+                              WHERE artifact_id=? AND generation_state='generating'""", (operation_id,))
+            raise Unavailable("PDF generation did not start. Review before retrying.") from None
+        except Exception:
+            # A network timeout may conceal an already billed request. Keep
+            # the durable generating reservation so a reload/new operation
+            # cannot trigger a second request without explicit recovery.
+            raise Pending("Generation outcome uncertain; do not retry.") from None
+        try:
+            result = _checked_pdf(raw_result)
             with self._transaction() as db:
                 self._same_job(job, read_job)
                 if self._active(db, key):

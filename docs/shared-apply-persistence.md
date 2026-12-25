@@ -18,7 +18,12 @@ applications-v1.sqlite3. The normal dashboards and scanner are unchanged.
   The caller's one-time random 32 lowercase hexadecimal generation
   operation ID is also the artifact ID. Same operation/input replays
   return the same immutable artifact; a durable reservation precedes
-  paid rendering. No automatic repeat after a failure or process loss.
+  paid rendering. Unknown renderer callback failures, including timeouts or
+  process loss, retain that reservation and block a new operation even if the
+  browser is reloaded. Only the explicit RenderNotStarted signal establishes
+  that no provider request or spend was attempted; known returned-invalid or
+  stale render results may also permit a new explicitly initiated operation.
+  No automatic repeat after any failure.
 - Both desktop and mobile must call through existing owner access boundaries
   (including exact origin, per-job CSRF and no-store response headers).
   An opaque artifact ID alone is not authorization: each request must load

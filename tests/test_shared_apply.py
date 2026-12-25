@@ -12,7 +12,7 @@ from pypdf import PdfWriter
 import pytest
 
 from src.applications.shared_apply import (
-    ApplyStore, Conflict, JobSnapshot, Pending, PreparedPDF, Unavailable,
+    ApplyStore, Conflict, JobSnapshot, Pending, PreparedPDF, RenderNotStarted, Unavailable,
 )
 from src.models import JobPosting
 
@@ -299,3 +299,30 @@ def test_can_apply_and_legacy_non_apply_status(setup):
     assert d.latest(jobs[1]).confirmation_method=="cas_verified"
     with pytest.raises(Conflict):
         m.legacy_transition(jobs[1],"reviewed",read_job=read,compare_and_set=cas)
+
+
+def test_unknown_render_outcome_blocks_new_operation_even_after_reload(setup):
+    d,m,job,jobs,read,render,cas,pdf,renders,calls=setup
+    attempts=[]
+    def timeout(snapshot):
+        attempts.append(snapshot)
+        raise TimeoutError("remote operation may have been billed")
+    with pytest.raises(Pending):
+        d.generate(job,"Demo",G1,read_job=read,render=timeout)
+    for token in (G1,G2):
+        with pytest.raises(Pending):
+            m.generate(job,"Demo",token,read_job=read,render=render)
+    assert attempts==[job] and renders==[]
+    assert not m.can_apply(job)
+
+
+def test_definite_pre_provider_failure_allows_explicit_new_operation(setup):
+    d,m,job,jobs,read,render,cas,pdf,renders,calls=setup
+    def no_call(snapshot):
+        raise RenderNotStarted("no provider attempt")
+    with pytest.raises(Unavailable):
+        d.generate(job,"Demo",G1,read_job=read,render=no_call)
+    with pytest.raises(Pending):
+        m.generate(job,"Demo",G1,read_job=read,render=render)
+    assert m.generate(job,"Demo",G2,read_job=read,render=render)==G2
+    assert renders==[job]
