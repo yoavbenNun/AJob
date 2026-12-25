@@ -146,8 +146,8 @@ def _normalized(text: str) -> str:
     return " ".join(text.split())
 
 
-def _selected(operations, slots: tuple[PdfLineSlot, ...]) -> tuple[str, ...]:
-    if type(slots) is not tuple or not 2 <= len(slots) <= 8:
+def _selected(operations, slots: tuple[PdfLineSlot, ...], *, min_slots: int = 2) -> tuple[str, ...]:
+    if type(slots) is not tuple or not min_slots <= len(slots) <= 8:
         raise ValueError("Choose two to eight reviewed equivalent lines.")
     if any(type(slot) is not PdfLineSlot or type(slot.operation_index) is not int for slot in slots):
         raise ValueError("Invalid local PDF slot.")
@@ -519,3 +519,218 @@ def build_candidate_pdf(
     _check_rasters(validator.raster(source), validator.raster(candidate), box, allowed)
     return candidate
 
+
+# Locally pre-reviewed alternative wording. The provider can rank these opaque
+# IDs in a single request and cannot write a new claim; two to eight total
+# variant facts can span up to four separate approved source groups.
+
+
+@dataclass(frozen=True, slots=True)
+class PdfApprovedVariant:
+    lines: tuple[str, ...]
+    topics: tuple[Topic, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PdfVariantGroup:
+    slots: tuple[PdfLineSlot, ...]
+    variants: tuple[PdfApprovedVariant, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PdfVariantMapping:
+    source_digest: str
+    # Private wording: never send this object to the provider, store in Git,
+    # or put it in logs. The owner confirms each variant's factual fidelity.
+    groups: tuple[PdfVariantGroup, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedPdfVariants:
+    ordering: PreparedOrdering
+    mapping: PdfVariantMapping
+
+
+def _inspect_variants(source: bytes, mapping: PdfVariantMapping):
+    if (type(source) is not bytes or type(mapping) is not PdfVariantMapping
+            or sha256(source).hexdigest() != mapping.source_digest
+            or type(mapping.groups) is not tuple or not 1 <= len(mapping.groups) <= 4):
+        raise ValueError("Invalid or stale PDF variant mapping.")
+    reader, _, box, operations, links = _read(source)
+    total = 0
+    indexes = []
+    originals = []
+    for group in mapping.groups:
+        if (type(group) is not PdfVariantGroup or type(group.variants) is not tuple
+                or not 2 <= len(group.variants) <= 8):
+            raise ValueError("Choose reviewed PDF wording alternatives.")
+        # A group may contain a single complete summary/skill sentence;
+        # _selected normally validates two-or-more lines; opt into a single
+        # complete line for this specific variant workflow.
+        if type(group.slots) is not tuple or not 1 <= len(group.slots) <= 8:
+            raise ValueError("Choose one to eight source lines per wording group.")
+        original = _selected(operations, group.slots, min_slots=1)
+        originals.append(original)
+        indexes.extend(slot.operation_index for slot in group.slots)
+        total += len(group.variants)
+        seen = set()
+        for index, variant in enumerate(group.variants):
+            if (type(variant) is not PdfApprovedVariant or type(variant.lines) is not tuple
+                    or len(variant.lines) != len(original)):
+                raise ValueError("Wording variants must keep the complete line count.")
+            _topics(variant.topics)
+            if any(type(text) is not str or not text.strip() or text != text.strip()
+                   or len(text) > 300 or any(ord(c) < 32 for c in text) for text in variant.lines):
+                raise ValueError("Invalid reviewed wording line.")
+            # Alternate phrases use only ASCII to retain the source's exact
+            # standard Type1 font encoding. Original variant retains bytes.
+            if index and any(not text.isascii() for text in variant.lines):
+                raise ValueError("Reviewed alternate wording must use the original ASCII font repertoire.")
+            if variant.lines in seen:
+                raise ValueError("Duplicate reviewed wording variant.")
+            seen.add(variant.lines)
+        if group.variants[0].lines != original:
+            raise ValueError("First variant must be the exact unmodified source group.")
+    if not 2 <= total <= 8 or indexes != sorted(set(indexes)):
+        raise ValueError("Variant groups overlap or exceed the fixed provider budget.")
+    return reader, box, operations, links, tuple(originals)
+
+
+def _replace_variant_groups(source: bytes, mapping: PdfVariantMapping, chosen: tuple[int, ...]):
+    reader, box, original_ops, links, originals = _inspect_variants(source, mapping)
+    if (type(chosen) is not tuple or len(chosen) != len(mapping.groups)
+            or any(type(index) is not int or not 0 <= index < len(group.variants)
+                   for index, group in zip(chosen, mapping.groups, strict=True))):
+        raise ValueError("Invalid chosen PDF variants.")
+    expected = tuple(group.variants[index].lines for index, group in zip(chosen, mapping.groups, strict=True))
+    changed = set()
+    try:
+        writer = PdfWriter(clone_from=reader)
+        page = writer.pages[0]
+        stream = ContentStream(page.get_contents(), writer)
+        for group, old_texts, lines in zip(mapping.groups, originals, expected, strict=True):
+            for slot, old_text, text in zip(group.slots, old_texts, lines, strict=True):
+                if text != old_text:
+                    stream.operations[slot.operation_index] = ([TextStringObject(text)], b"Tj")
+                    changed.add(slot.operation_index)
+        page.replace_contents(stream)
+        output = BytesIO()
+        writer.write(output)
+        candidate = output.getvalue()
+    except Exception:
+        raise ValueError("PDF variant candidate creation failed.") from None
+    _, _, new_box, new_ops, new_links = _read(candidate)
+    if box != new_box or links != new_links or len(original_ops) != len(new_ops):
+        raise ValueError("PDF wording changed unapproved geometry, links or structure.")
+    for index, (old, new) in enumerate(zip(original_ops, new_ops, strict=True)):
+        if index not in changed and old != new:
+            raise ValueError("PDF wording changed unapproved operators.")
+    for group, lines in zip(mapping.groups, expected, strict=True):
+        if _selected(new_ops, group.slots, min_slots=1) != lines:
+            raise ValueError("Generated PDF wording did not match approved alternate text.")
+    return candidate, box, links, originals, expected
+
+
+def _check_variant_layout(source: bytes, candidate: bytes, validator: PopplerPdfValidator,
+                          box, links, originals, expected) -> None:
+    before, after = validator.lines(source), validator.lines(candidate)
+    if len(before) != len(after):
+        raise ValueError("PDF wording changed rendered line count.")
+    # Every selected group must have the same independent text positions before
+    # and after. Check immutable regions against the real combined candidate,
+    # then isolate each changed group for the existing column/overlap checks.
+    def positions(lines, strings):
+        positions = []
+        for value in strings:
+            found = [index for index, line in enumerate(lines) if line.text == _normalized(value)]
+            if len(found) != 1:
+                raise ValueError("PDF wording is not a unique complete rendered line.")
+            positions.append(found[0])
+        return positions
+    groups = []
+    all_indices = set()
+    for old, new in zip(originals, expected, strict=True):
+        indices = positions(before, old)
+        if indices != positions(after, new) or all_indices.intersection(indices):
+            raise ValueError("PDF wording crossed approved line positions.")
+        all_indices.update(indices)
+        groups.append(indices)
+    for index, line in enumerate(before):
+        if index not in all_indices and line != after[index]:
+            raise ValueError("PDF wording changed immutable rendered text.")
+    allowed = []
+    for indices, old, new in zip(groups, originals, expected, strict=True):
+        masked = tuple(before[index] if index in all_indices and index not in indices else line
+                       for index, line in enumerate(after))
+        allowed.extend(_check_layout(before, masked, old, new, box, links))
+    _check_rasters(validator.raster(source), validator.raster(candidate), box, tuple(allowed))
+
+
+def approve_pdf_variant_mapping(
+    source: bytes, *, groups: tuple[PdfVariantGroup, ...], validator: PopplerPdfValidator,
+    approved: bool = False,
+) -> PdfVariantMapping:
+    """Verify every exact owner-approved equivalent wording choice before billing."""
+    if approved is not True:
+        raise PermissionError("Review complete alternate wording and facts first.")
+    if type(validator) is not PopplerPdfValidator or type(source) is not bytes:
+        raise ValueError("Explicit local PDF layout validator and source required.")
+    mapping = PdfVariantMapping(sha256(source).hexdigest(), groups)
+    _inspect_variants(source, mapping)
+    for group_index, group in enumerate(groups):
+        for variant_index in range(len(group.variants)):
+            choices = tuple(variant_index if index == group_index else 0 for index in range(len(groups)))
+            candidate, box, links, originals, expected = _replace_variant_groups(source, mapping, choices)
+            _check_variant_layout(source, candidate, validator, box, links, originals, expected)
+    return mapping
+
+
+def prepare_mapped_pdf_variants(
+    source: bytes, mapping: PdfVariantMapping, *, target_topics: tuple[Topic, ...],
+    validator: PopplerPdfValidator,
+) -> PreparedPdfVariants:
+    """One bounded opaque ranking request for multiple private wording groups."""
+    _, box, _, links, originals = _inspect_variants(source, mapping)
+    if type(validator) is not PopplerPdfValidator:
+        raise ValueError("Explicit local PDF layout validator required.")
+    lines = validator.lines(source)
+    validator.raster(source)
+    for original in originals:
+        _check_layout(lines, lines, original, original, box, links)
+    hints = tuple(variant.topics for group in mapping.groups for variant in group.variants)
+    request = OrderingRequest(
+        nonce=token_hex(16), target_topics=_topics(target_topics),
+        facts=tuple(FactHint(f"f{index}", topics) for index, topics in enumerate(hints)),
+    )
+    return PreparedPdfVariants(PreparedOrdering(request, mapping.source_digest, (), ()), mapping)
+
+
+def build_candidate_variant_pdf(
+    source: bytes, prepared: PreparedPdfVariants, plan: OrderingPlan, *,
+    validator: PopplerPdfValidator, approved: bool = False,
+) -> bytes:
+    """Choose the highest-ranked previously approved variant in each group."""
+    if approved is not True:
+        raise PermissionError("Review the exact proposed PDF wording choice first.")
+    if (type(prepared) is not PreparedPdfVariants or type(validator) is not PopplerPdfValidator
+            or type(plan) is not OrderingPlan or type(source) is not bytes
+            or sha256(source).hexdigest() != prepared.mapping.source_digest
+            or prepared.ordering.source_digest != prepared.mapping.source_digest):
+        raise ValueError("Invalid PDF wording snapshot.")
+    checked = validate_ordering(prepared.ordering, {"request_id": plan.request_id,
+                                                   "ordered_fact_ids": list(plan.ids)})
+    if checked != plan:
+        raise ValueError("Wording plan does not bind this reviewed source.")
+    _inspect_variants(source, prepared.mapping)
+    hints = tuple(variant.topics for group in prepared.mapping.groups for variant in group.variants)
+    if hints != tuple(fact.topics for fact in prepared.ordering.request.facts):
+        raise ValueError("Approved wording topics changed.")
+    ranking = {fact_id: index for index, fact_id in enumerate(checked.ids)}
+    chosen = []
+    offset = 0
+    for group in prepared.mapping.groups:
+        chosen.append(min(range(len(group.variants)), key=lambda n: ranking[f"f{n + offset}"]))
+        offset += len(group.variants)
+    candidate, box, links, originals, expected = _replace_variant_groups(source, prepared.mapping, tuple(chosen))
+    _check_variant_layout(source, candidate, validator, box, links, originals, expected)
+    return candidate

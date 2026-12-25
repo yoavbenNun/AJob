@@ -192,3 +192,67 @@ def test_real_poppler_text_and_full_raster_validation():
     with pytest.raises(ValueError,match="link"):
         build_candidate_pdf(source,prepared,plan,validator=validator,approved=True)
 
+
+def _variant_fixture():
+    from src.resume.pdf_evidence_tailoring import PdfApprovedVariant, PdfVariantGroup
+    source=fixture_pdf()
+    indexes=[index for index,(operands,op) in enumerate(_read(source)[3]) if op==b"Tj"]
+    # Two separate complete source sentences (fictional skills). The alternatives
+    # only emphasize different wording from the same approved underlying fact.
+    groups=(
+        PdfVariantGroup((PdfLineSlot(indexes[1],(Topic.PYTHON,)),),(
+            PdfApprovedVariant(("Python software testing",),(Topic.PYTHON,)),
+            PdfApprovedVariant(("Python software tests",),(Topic.TESTING,)),
+        )),
+        PdfVariantGroup((PdfLineSlot(indexes[2],(Topic.EMBEDDED,)),),(
+            PdfApprovedVariant(("Embedded firmware design",),(Topic.EMBEDDED,)),
+            PdfApprovedVariant(("Embedded FW design",),(Topic.HARDWARE,)),
+        )),
+    )
+    return source,groups
+
+
+def test_variant_structural_checks_and_multiple_groups():
+    from hashlib import sha256
+    from src.resume.pdf_evidence_tailoring import PdfVariantMapping,_replace_variant_groups
+    source,groups=_variant_fixture()
+    mapping=PdfVariantMapping(sha256(source).hexdigest(),groups)
+    candidate,_,links,originals,expected=_replace_variant_groups(source,mapping,(1,1))
+    assert expected==(groups[0].variants[1].lines,groups[1].variants[1].lines)
+    assert len(links)==1
+    text=PdfReader(BytesIO(candidate)).pages[0].extract_text()
+    assert "Python software tests" in text and "Embedded FW design" in text
+    assert "Python software testing" not in text and "Embedded firmware design" not in text
+    assert "Immutable example section" in text
+    with pytest.raises(ValueError):
+        _replace_variant_groups(source,replace(mapping,groups=(groups[0],groups[0])),(1,1))
+    with pytest.raises(ValueError):
+        _replace_variant_groups(source,mapping,(1,9))
+
+
+@pytest.mark.skipif(not _POPPLER,reason="Real local PDF renderer not available")
+def test_approved_variants_ranked_in_one_request_and_rendered_locally():
+    from src.resume.pdf_evidence_tailoring import (
+        approve_pdf_variant_mapping,prepare_mapped_pdf_variants,build_candidate_variant_pdf,
+    )
+    source,groups=_variant_fixture()
+    pdftotext=shutil.which("pdftotext")
+    validator=PopplerPdfValidator(Path(pdftotext).resolve() if pdftotext else None,Path(shutil.which("pdftoppm")).resolve(),Path(_LOCALLY_CONFIGURED_GEOMETRY).resolve() if _LOCALLY_CONFIGURED_GEOMETRY else None)
+    with pytest.raises(PermissionError):
+        approve_pdf_variant_mapping(source,groups=groups,validator=validator)
+    mapping=approve_pdf_variant_mapping(source,groups=groups,validator=validator,approved=True)
+    prepared=prepare_mapped_pdf_variants(source,mapping,target_topics=(Topic.TESTING,Topic.HARDWARE),validator=validator)
+    data=prepared.ordering.request.to_payload()
+    assert len(data["facts"])==4
+    assert "Firmware design" not in str(data)
+    plan=validate_ordering(prepared.ordering,{"request_id":data["request_id"],"ordered_fact_ids":["f3","f1","f2","f0"]})
+    candidate=build_candidate_variant_pdf(source,prepared,plan,validator=validator,approved=True)
+    text=PdfReader(BytesIO(candidate)).pages[0].extract_text()
+    assert groups[0].variants[1].lines[0] in text and groups[1].variants[1].lines[0] in text
+    assert "SYNTHETIC RESUME" in text
+    with pytest.raises(ValueError):
+        build_candidate_variant_pdf(source,prepared,replace(plan,ids=("f0","f0","f2","f3")),validator=validator,approved=True)
+    too_long=replace(groups[0].variants[1],lines=("Python software tests alongside an extremely long unsupported phrase",))
+    bad=replace(groups[0],variants=(groups[0].variants[0],too_long))
+    with pytest.raises(ValueError):
+        approve_pdf_variant_mapping(source,groups=(bad,groups[1]),validator=validator,approved=True)
