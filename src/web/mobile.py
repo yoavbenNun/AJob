@@ -27,6 +27,7 @@ from src.storage.dismissal_reasons import REASONS, record_reason
 from src.web.source_health import load_source_health
 from src.web.local_job_import import LocalJobs, SOURCE as MANUAL_JOB_SOURCE
 from src.web.local_job_import_routes import import_job
+from src.web.linkedin_people import linkedin_people_url
 
 _WEB = Path(__file__).resolve().parent
 _TEMPLATES = Environment(
@@ -241,6 +242,7 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
         return hmac.digest(status_key, message, "sha256").hex()
     def page(template, **values):
         return Response(_TEMPLATES.get_template(template).render(mobile_apply_preview=apply_preview,
+                                                                 linkedin_people_url=linkedin_people_url,
                                                                  **values), media_type="text/html")
 
     def home(request):
