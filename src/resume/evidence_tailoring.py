@@ -13,7 +13,11 @@ from hashlib import sha256
 from io import BytesIO
 from secrets import token_hex
 import re
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
+import stat
+import struct
+import zlib
+import unicodedata
 from lxml import etree
 from typing import Protocol
 
@@ -126,9 +130,93 @@ def _style_signature(paragraph, run):
                  for node in (ppr, rpr))
 
 
-def _inspect_template(source: bytes, slots: tuple[EvidenceSlot, ...]):
-    if type(source) is not bytes or not 0 < len(source) <= 10_000_000:
+_MAX_SOURCE_BYTES = 10_000_000
+_MAX_PACKAGE_MEMBERS = 256
+_MAX_MEMBER_BYTES = 16_000_000
+_MAX_PACKAGE_BYTES = 40_000_000
+_READ_CHUNK_BYTES = 64 * 1024
+
+
+def _bounded_central_directory(source: bytes) -> int:
+    # ZipFile builds its member list before callers can inspect infolist().
+    # Bound even malformed archives before allocating directory entries.
+    end = source.rfind(b"PK\x05\x06", max(0, len(source) - 65557))
+    if end < 0 or end + 22 > len(source):
+        raise ValueError("Missing document package directory.")
+    disk, start_disk, disk_entries, count, size, offset, comment = struct.unpack_from(
+        "<HHHHIIH", source, end + 4
+    )
+    if (disk or start_disk or disk_entries != count or not 0 < count <= _MAX_PACKAGE_MEMBERS
+            or end + 22 + comment != len(source) or offset + size != end):
+        raise ValueError("Unsupported document package member count or directory.")
+    cursor = offset
+    for _ in range(count):
+        if cursor + 46 > end or source[cursor:cursor + 4] != b"PK\x01\x02":
+            raise ValueError("Invalid document package directory.")
+        name, extra, note = struct.unpack_from("<HHH", source, cursor + 28)
+        cursor += 46 + name + extra + note
+        if cursor > end:
+            raise ValueError("Invalid document package directory entry.")
+    if cursor != end:
+        raise ValueError("Mismatched document package member count.")
+    return count
+
+
+def _preflight_docx(source: bytes) -> None:
+    """Bound inflated document packages before python-docx or XML parsing."""
+
+    if type(source) is not bytes or not 0 < len(source) <= _MAX_SOURCE_BYTES:
         raise ValueError("Unsupported editable template.")
+    try:
+        expected_count = _bounded_central_directory(source)
+        with ZipFile(BytesIO(source)) as archive:
+            members = archive.infolist()
+            if len(members) != expected_count:
+                raise ValueError("Unsupported document package member count.")
+            seen = set()
+            total = 0
+            for member in members:
+                name = member.filename
+                # OPC parts must be relative; this strict profile declines
+                # directories, ambiguous encoded aliases and special files.
+                normalized = unicodedata.normalize("NFC", name).casefold()
+                components = name.split("/")
+                mode = stat.S_IFMT(member.external_attr >> 16)
+                if (member.orig_filename != name or not name or name != unicodedata.normalize("NFC", name)
+                        or normalized in seen or "\\" in name or ":" in name or "%" in name
+                        or any(ord(char) < 32 or ord(char) == 127 for char in name)
+                        or any(part in {"", ".", ".."} or part != part.strip()
+                               or part.endswith(".") for part in components)
+                        or mode not in (0, stat.S_IFREG) or member.is_dir()):
+                    raise ValueError("Invalid or duplicate document package path.")
+                seen.add(normalized)
+                if member.flag_bits & 1 or member.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
+                    raise ValueError("Unsupported document package encoding.")
+                if not 0 <= member.file_size <= _MAX_MEMBER_BYTES or not 0 <= member.compress_size <= len(source):
+                    raise ValueError("Document package member exceeds size limit.")
+                total += member.file_size
+                if total > _MAX_PACKAGE_BYTES:
+                    raise ValueError("Document package exceeds inflated size limit.")
+            if not {"[content_types].xml", "_rels/.rels", "word/document.xml"} <= seen:
+                raise ValueError("Missing required editable document parts.")
+            # Check all headers, decompression, CRCs and real byte counts, not
+            # merely claimed central directory sizes. No extraction to disk.
+            for member in members:
+                read = 0
+                with archive.open(member) as stream:
+                    while data := stream.read(_READ_CHUNK_BYTES):
+                        read += len(data)
+                        if read > member.file_size or read > _MAX_MEMBER_BYTES:
+                            raise ValueError("Document package member exceeded declared size.")
+                if read != member.file_size:
+                    raise ValueError("Document package member size did not match.")
+    except (BadZipFile, OSError, RuntimeError, NotImplementedError, OverflowError, EOFError,
+            struct.error, zlib.error, UnicodeError):
+        raise ValueError("Invalid or unsupported editable document package.") from None
+
+
+def _inspect_template(source: bytes, slots: tuple[EvidenceSlot, ...]):
+    _preflight_docx(source)
     if type(slots) is not tuple or not 2 <= len(slots) <= 8:
         raise ValueError("Choose two to eight equivalent evidence slots.")
     if any(type(slot) is not EvidenceSlot or type(slot.paragraph_index) is not int for slot in slots):
@@ -254,6 +342,8 @@ def build_candidate_docx(
 def _verify_only_slot_text_changed(source: bytes, candidate: bytes, slots: tuple[EvidenceSlot, ...]):
     # Fail closed if the editable package changed anywhere beyond the exact
     # selected text nodes (including run properties, sections, links and styles).
+    _preflight_docx(source)
+    _preflight_docx(candidate)
     path = "word/document.xml"
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
     with ZipFile(BytesIO(source)) as original, ZipFile(BytesIO(candidate)) as generated:
