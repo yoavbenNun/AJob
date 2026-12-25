@@ -22,7 +22,9 @@ layout. It must not be used as a fallback for a design-preserving Apply flow.
    No text from the résumé or posting, name, email, phone, employer, address,
    link, source digest, CV file or proprietary claimant history is transferred.
    Tags must be confirmed locally; deriving reliable tags automatically is
-   not implemented. The provider is injected, explicitly disabled by default,
+   not implemented. The tag combinations and ordering are potentially personal,
+   pseudonymous information and can permit indirect inference; they are not
+   anonymous. The provider is injected, explicitly disabled by default,
    and only a fake provider has run in tests.
 3. The provider response can only specify one complete permutation of known
    IDs for the same request. No authored claims, summary, skill, date, metric,
