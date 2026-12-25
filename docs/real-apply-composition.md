@@ -50,8 +50,7 @@ Schema for decoded **private** JSON (illustrative keys, never real CV content):
 - groups: 1–4 ordered disjoint groups, each exact slots and variants keys.
   slots: 1–8 operation_index integers (ascending unique) and fixed topics list.
   variants: 2–8 reviewed alternatives per group, no more than 8 total;
-  each exact lines list and topics list. First variant is the exact original
-  original fact wording. Alternatives choose evidence-bearing emphasis, never
+  each exact lines list and topics list. First variant is the exact original fact wording. Alternatives choose evidence-bearing emphasis, never
   unconstrained model-authored text. Private input maximum 64 KB.
 
 Before enabling either service, check both have the same exact approved source
@@ -99,4 +98,3 @@ Tests demonstrate policy and functional integration only on fictional PDFs,
 fake model and isolated stores. No actual credential or network request, no
 actual CV generation, no live state change, and no physical iPhone verification
 is performed by this code-only rehearsal.
-

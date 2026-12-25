@@ -378,4 +378,3 @@ def provision_reviewed_mapping(raw: bytes, *, resume_directory: Path, owner_revi
         guard(file)
     except Exception:
         raise Unavailable(_PUBLIC_FAILURE) from None
-
