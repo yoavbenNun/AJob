@@ -20,7 +20,7 @@
   <script src="/static/add_job.js?v=2" defer></script>
   {% endif %}
   {% if desktop_apply_workflow %}<link rel="stylesheet" href="{{ url_for('static', path='desktop-apply-preview.css') }}?v=2">{% endif %}
-  {% if focused_desktop %}<link rel="stylesheet" href="{{ url_for('static', path='desktop-focused.css') }}?v=1">{% endif %}
+  {% if focused_desktop %}<link rel="stylesheet" href="{{ url_for('static', path='desktop-focused.css') }}?v=2">{% endif %}
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -130,7 +130,7 @@
           <button class="focused-row" type="button" data-focused-id="{{ row.id }}">
             <span class="focused-row-logo company-mark"><img src="{{ url_for('static', path='logos/' ~ company_logos.get(row.company|lower, 'company-generic.svg')) }}" alt=""></span>
             <span class="focused-row-title"><strong>{{ row.title }}</strong><small>{{ row.company }}</small><small>{{ row.location }}</small></span>
-            <span class="focused-row-score">{% if score %}<strong>{{ score.score }}</strong><small>match</small>{% else %}<small>Not calculated</small>{% endif %}</span>
+            <span class="focused-row-score">{% if score %}<strong>{{ score.score }}</strong><small>match</small>{% else %}<small>Not calculated</small>{% endif %}{% if desktop_apply_workflow %}<span class="focused-row-stage" data-focused-row-stage hidden></span>{% endif %}</span>
           </button>{% endfor %}
         </nav>
       {% endif %}
@@ -220,6 +220,6 @@
   {% if desktop_triage %}<div class="triage-feedback" role="status" aria-live="polite" hidden><span></span><button type="button" class="triage-undo" hidden>Undo</button><button type="button" class="triage-close" aria-label="Close notification">&#215;</button></div><script src="{{ url_for('static', path='desktop-triage.js') }}?v=5" defer></script>{% endif %}
 {% if desktop_triage %}{% include '_desktop_status_toast.html' %}{% endif %}
 {% if desktop_apply_workflow %}{% include "_desktop_apply_dialog.html" %}{% endif %}
-  {% if focused_desktop %}<script src="{{ url_for('static', path='desktop-focused.js') }}?v=1" defer></script>{% endif %}
+  {% if focused_desktop %}<script src="{{ url_for('static', path='desktop-focused.js') }}?v=2" defer></script>{% endif %}
 </body>
 </html>

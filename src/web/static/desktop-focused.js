@@ -16,6 +16,12 @@
     for (const item of rows) {
       const active = item.dataset.focusedId === selected;
       item.hidden = !!pairs.get(item.dataset.focusedId)?.hidden;
+      const stage = item.querySelector('[data-focused-row-stage]');
+      if (stage) {
+        const saved = pairs.get(item.dataset.focusedId)?.querySelector('[data-apply-stage]')?.textContent.trim();
+        stage.textContent = saved || '';
+        stage.hidden = !saved;
+      }
       if (active) item.setAttribute('aria-current','true');
       else item.removeAttribute('aria-current');
     }
