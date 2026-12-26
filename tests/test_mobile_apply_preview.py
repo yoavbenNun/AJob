@@ -126,6 +126,10 @@ def test_real_headless_mobile_sheet_and_keyboard_resize(demo,width,height,theme)
                 page.goto(origin+"/?view=matches")
                 # Current real mobile CSS and original active tab retained.
                 expect(page.locator(".views [aria-current=page]")).to_have_text("Relevant Roles")
+                assert page.locator(".intro").bounding_box()["height"] < 150
+                assert page.locator(".intro").evaluate("(e) => getComputedStyle(e, '::after').display") == "none"
+                assert page.locator(".job-detail-trigger").first.bounding_box()["y"] < height - 48
+                assert page.evaluate("document.documentElement.scrollWidth") <= width
                 # Validate legibility against actual existing theme surfaces.
                 ratio=page.evaluate("""() => { const css=getComputedStyle(document.documentElement); const l=h=>{let c=h.trim().slice(1).match(/../g).map(x=>parseInt(x,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return .2126*c[0]+.7152*c[1]+.0722*c[2]}; const r=(a,b)=>(Math.max(a,b)+.05)/(Math.min(a,b)+.05);return {body:r(l(css.getPropertyValue(\"--ink\")),l(css.getPropertyValue(\"--surface\"))),muted:r(l(css.getPropertyValue(\"--muted\")),l(css.getPropertyValue(\"--surface\"))),checked:r(l(css.getPropertyValue(\"--on\")),l(css.getPropertyValue(\"--accent\")))} }""")
                 assert min(ratio.values())>=4.5, ratio
@@ -197,3 +201,50 @@ def test_real_headless_mobile_sheet_and_keyboard_resize(demo,width,height,theme)
                 browser.close()
     finally:
         server.should_exit=True;thread.join(timeout=10);listener.close()
+
+@pytest.mark.parametrize("width,height", [(390,844),(430,932)])
+@pytest.mark.parametrize("theme", ["light","dark"])
+def test_compact_production_list_without_apply(demo,width,height,theme):
+    from src.resume.resume_parser import parse_resume_text
+
+    store, _, _ = demo
+    profile = parse_resume_text("Synthetic Student\nSKILLS\nPython, C, SystemVerilog\nEDUCATION\nB.Sc. Software Engineering (in progress)")
+    app = create_mobile_app(store.repository, MobileAccess(PREVIEW_HOST,PREVIEW_OWNER),
+        profile=profile, status_writer=lambda *_: True,
+        shared_triage_path=store.root/"desktop_job_triage.db",
+        source_health_path=store.root/"no-source-health.json")
+    listener=socket.socket()
+    listener.bind(("127.0.0.1",0))
+    port=listener.getsockname()[1]
+    origin=f"http://127.0.0.1:{port}"
+    server=uvicorn.Server(uvicorn.Config(preview_loopback(app,port),log_level="error",lifespan="off",proxy_headers=False))
+    thread=threading.Thread(target=server.run,kwargs={"sockets":[listener]},daemon=True)
+    thread.start()
+    try:
+        deadline=time.monotonic()+10
+        while not server.started and time.monotonic()<deadline:
+            time.sleep(.02)
+        assert server.started
+        with sync_playwright() as pw:
+            channel=os.environ.get("AJOB_TEST_BROWSER_CHANNEL")
+            if not channel and not Path(pw.chromium.executable_path).is_file():
+                pytest.skip("Chromium not installed")
+            browser=pw.chromium.launch(headless=True,channel=channel)
+            try:
+                page=browser.new_page(viewport={"width":width,"height":height},is_mobile=True,has_touch=True,color_scheme=theme)
+                page.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
+                page.goto(origin+"/?view=matches")
+                expect(page.locator(".views [aria-current=page]")).to_have_text("Relevant Roles")
+                expect(page.locator("link[href='/app.css?v=20261226-compact-mobile']")).to_have_count(1)
+                assert page.locator(".intro").bounding_box()["height"] < 150
+                assert page.locator(".intro").evaluate("(e) => getComputedStyle(e, '::after').display") == "none"
+                assert page.locator(".job-detail-trigger").first.bounding_box()["y"] < height - 48
+                assert page.evaluate("document.documentElement.scrollWidth") <= width
+                expect(page.locator("[data-mobile-apply-open]")).to_have_count(0)
+                expect(page.locator("[data-drop-view=applied]")).to_have_count(1)
+            finally:
+                browser.close()
+    finally:
+        server.should_exit=True
+        thread.join(timeout=10)
+        listener.close()

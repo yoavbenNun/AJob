@@ -125,6 +125,12 @@ def test_reopens_ready_and_pending_without_second_paid_call(tmp_path, monkeypatc
                 sheet.locator(confirm).click()
                 expect(page.get_by_text("Saved Contact",exact=True)).to_be_visible()
                 assert repo.get_by_id(first).status=="applied"
+                if mode == "desktop":
+                    page.goto(f"{origin}/?relevance=applied")
+                    row = page.locator(f'[data-focused-id="{first}"]')
+                    expect(row.locator("[data-focused-row-stage]")).to_have_text("Stage 1")
+                    expect(row).to_have_attribute("aria-current", "true")
+                    expect(page.locator(f'.job-card[data-job-id="{first}"] [data-apply-stage]')).to_have_text("Stage 1")
                 page.goto(f"{origin}/jobs/{second}")
                 page.locator(button).click()
                 expect(sheet.get_by_role("status")).to_contain_text("PDF generation is pending")

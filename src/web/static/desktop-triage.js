@@ -76,6 +76,7 @@
             card.hidden = false;
             changeCount(card, 1);
             notify('Job restored.');
+            card.dispatchEvent(new CustomEvent('ajob:focused-restored', {bubbles:true}));
             button.focus();
           } finally { pending = false; }
         });
@@ -130,12 +131,24 @@
       if (!dragged || pending) return;
       event.preventDefault();
       const card = dragged;
+      reset();
+      await moveCard(card, node);
+    });
+  });
+
+  document.querySelectorAll('[data-focused-move]').forEach(button => {
+    button.addEventListener('click', () => {
+      const target = dropTargets.find(item => item.dataset.triageTarget === button.dataset.focusedMove);
+      if (target && !pending) moveCard(button.closest('.job-card'), target);
+    });
+  });
+
+  async function moveCard(card, node) {
       const from = card.dataset.triageStage;
       const to = node.dataset.triageTarget;
-      reset();
       if (from === to) return;
       const active = targets.find(target => target.getAttribute('aria-current') === 'page');
-      const leavesView = Boolean(active && active.dataset.triageTarget !== to);
+      const leavesView = Boolean(active ? active.dataset.triageTarget !== to : card.closest('.focused-grid'));
       pending = true;
       feedback.hidden = true;
       card.setAttribute('aria-busy', 'true');
@@ -164,6 +177,11 @@
         }
         card.dataset.status = saved.status;
         card.dataset.triageStage = saved.stage;
+        card.querySelectorAll('[data-focused-move]').forEach(button => {
+          const active = button.dataset.focusedMove === saved.stage;
+          button.disabled = active;
+          button.setAttribute('aria-pressed', String(active));
+        });
         changeStageCount(from, -1);
         changeStageCount(saved.stage, 1);
         updateShown();
@@ -179,6 +197,5 @@
         card.removeAttribute('aria-busy');
         pending = false;
       }
-    });
-  });
+  }
 })();

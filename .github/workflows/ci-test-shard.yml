@@ -49,14 +49,15 @@ jobs:
         timeout-minutes: 3
         run: |
           mkdir -p "$RUNNER_TEMP/ajob-ci-fonts"
-          base=https://raw.githubusercontent.com/matplotlib/matplotlib/v3.10.7/lib/matplotlib/mpl-data/fonts/ttf
+          # Same licensed, hash-pinned upstream fixtures; no fragile external fetch.
           for file in DejaVuSans.ttf DejaVuSans-Bold.ttf LICENSE_DEJAVU; do
-            curl --fail --location --retry 2 --connect-timeout 15 "$base/$file" -o "$RUNNER_TEMP/ajob-ci-fonts/$file"
+            cp ".github/fixtures/dejavu/$file" "$RUNNER_TEMP/ajob-ci-fonts/$file"
           done
           cd "$RUNNER_TEMP/ajob-ci-fonts"
           printf '%s\n' \
             '3fdf69cabf06049ea70a00b5919340e2ce1e6d02b0cc3c4b44fb6801bd1e0d22  DejaVuSans.ttf' \
-            'b184b89e3c1075f22f6b71575b6fc20d4972b3cfd3b23322ca6fd596dcaef167  DejaVuSans-Bold.ttf' | sha256sum --check
+            'b184b89e3c1075f22f6b71575b6fc20d4972b3cfd3b23322ca6fd596dcaef167  DejaVuSans-Bold.ttf' \
+            'd75938dec098f06f0ac3c00853065d94f020be1c3c62ef1dc2975ba15b4d9b0e  LICENSE_DEJAVU' | sha256sum --check
       - name: Run one disjoint full-collection shard with Chromium and WebKit
         timeout-minutes: 20
         env:

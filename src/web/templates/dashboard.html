@@ -1,4 +1,5 @@
 {% from '_eligibility.html' import eligibility %}
+{% set focused_desktop = desktop_triage and not desktop_apply_preview and not cloud_mode %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -19,10 +20,11 @@
   <script src="/static/add_job.js?v=2" defer></script>
   {% endif %}
   {% if desktop_apply_workflow %}<link rel="stylesheet" href="{{ url_for('static', path='desktop-apply-preview.css') }}?v=2">{% endif %}
+  {% if focused_desktop %}<link rel="stylesheet" href="{{ url_for('static', path='desktop-focused.css') }}?v=2">{% endif %}
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
-  <main class="page-shell dashboard-shell">
+  <main class="page-shell dashboard-shell{% if focused_desktop %} focused-shell{% endif %}">
     <header class="app-bar">
       <a class="brand" href="/" aria-label="AJob home"><span class="brand-mark" aria-hidden="true"><span class="brand-glyph">A</span><span class="brand-spark">✦</span></span><span class="brand-lockup"><span class="brand-name">A<span>Job</span></span><span class="brand-tagline">AI career agent</span></span></a>
       <div class="top-actions">
@@ -122,6 +124,16 @@
         <span>{% if location_scope == 'all' %}All locations{% elif location_scope == 'review' %}Unknown location — review{% else %}Israel + remote{% endif %}</span>
       </div><a class="filter-reset" href="/">Reset filters</a></div>{% endif %}
       {% if jobs %}
+      {% if focused_desktop %}<div class="focused-grid">
+        <nav class="focused-inbox" aria-label="Select a job" hidden>
+          {% for row in jobs %}{% set score = job_matches.get(row.id) %}
+          <button class="focused-row" type="button" data-focused-id="{{ row.id }}">
+            <span class="focused-row-logo company-mark"><img src="{{ url_for('static', path='logos/' ~ company_logos.get(row.company|lower, 'company-generic.svg')) }}" alt=""></span>
+            <span class="focused-row-title"><strong>{{ row.title }}</strong><small>{{ row.company }}</small><small>{{ row.location }}</small></span>
+            <span class="focused-row-score">{% if score %}<strong>{{ score.score }}</strong><small>match</small>{% else %}<small>Not calculated</small>{% endif %}{% if desktop_apply_workflow %}<span class="focused-row-stage" data-focused-row-stage hidden></span>{% endif %}</span>
+          </button>{% endfor %}
+        </nav>
+      {% endif %}
       <div class="job-grid" aria-label="Job results">
         {% for job in jobs %}
         {% set match = job_matches.get(job.id) %}
@@ -130,6 +142,19 @@
           <div class="job-card__heading"><div class="company-label"><span class="company-mark"><img src="{{ url_for('static', path='logos/' ~ company_logos.get(job.company|lower, 'company-generic.svg')) }}" alt="" aria-hidden="true"></span><p>{{ job.company }}</p></div>{% if desktop_triage %}<span class="triage-grip" draggable="true" role="img" aria-label="Drag to move {{ job.title }}" title="Drag to move this role">&#8230;</span>{% endif %}{% if preview_record %}<span class="desktop-apply-card-progress"><span class="desktop-apply-stage" data-apply-stage="{{ preview_record.stage }}" aria-label="Application progress, Stage {{ preview_record.stage }}">Stage {{ preview_record.stage }}</span>{% endif %}<span class="status status--{{ job.status }}">{% if desktop_triage %}{{ triage_labels.get(triage_buckets.get(job.id), '') }}{% else %}{{ job.status|status_label }}{% endif %}</span>{% if preview_record %}</span>{% endif %}</div>
           <h2><a href="/jobs/{{ job.id }}">{{ job.title }}</a></h2>
           <p class="location"><span aria-hidden="true">●</span>{{ job.location }}</p>
+                    {% if focused_desktop %}
+          <div class="focused-stage-controls" role="group" aria-label="Application status">
+            {% for key, label in triage_labels.items() if not desktop_apply_workflow or key != 'applied' %}
+            <button type="button" class="focused-stage-button" data-focused-move="{{ key }}" aria-pressed="{{ 'true' if triage_buckets.get(job.id) == key else 'false' }}"{% if triage_buckets.get(job.id) == key %} disabled{% endif %}>{{ label }}</button>
+            {% endfor %}
+          </div>
+          <div class="focused-detail-body">
+            <div class="focused-copy">
+              <h3>Overview</h3><p class="focused-description" dir="auto">{{ job.description or 'No description saved.' }}</p>
+              <h3>What they are looking for</h3>
+              {% if job.requirements %}<ul class="focused-requirements">{% for line in job.requirements.splitlines() if line.strip() %}<li dir="auto">{{ line }}</li>{% endfor %}</ul>{% else %}<p>No requirements saved.</p>{% endif %}
+              <a class="text-link focused-full-link" href="/jobs/{{ job.id }}">Full detail</a>
+            </div><div class="focused-match"><h3>Resume match</h3>{% endif %}
           {% if match %}
           <div class="fit-summary{% if not match.eligible %} fit-summary--ineligible{% endif %}">
             <div class="fit-score"><strong>{{ match.score }}</strong><span>/100 match</span></div>
@@ -142,7 +167,8 @@
             </ul>{% endif %}
           </div>
           {% elif job.id in resume_match_failed_ids %}<p class="match-prompt eligibility--unknown">Match score unavailable for this job. Review its requirements manually.</p>{% elif resume_match_error %}<p class="match-prompt eligibility--unknown">The active resume could not be analyzed. Upload a valid PDF or DOCX.</p>{% elif desktop_apply_preview %}<p class="match-prompt eligibility--unknown">No real CV used in this preview.</p>{% else %}<p class="match-prompt eligibility--unknown">Update your resume to see a match score.</p>{% endif %}
-          {% if stage_a_reason and job.status == "new" and job.stage_a_classification == "possible" %}<p class="match-prompt">{{ stage_a_reason(job) }}</p>{% endif %}
+                    {% if focused_desktop %}</div></div>{% endif %}
+          {% if stage_a_reason and job.status == "new" and job.stage_a_classification == "possible" %}<p class="match-prompt focused-review">{{ stage_a_reason(job) }}</p>{% endif %}
           {% if desktop_apply_workflow %}{% include "_desktop_apply_button.html" %}{% endif %}
           {% if desktop_triage %}
           {% set original, linkedin = desktop_card_links[job.id] %}
@@ -184,15 +210,16 @@
         </article>
         {% endfor %}
       </div>
-      {% else %}<div class="empty"><span class="empty-mark" aria-hidden="true">⌕</span><h2>No matching jobs</h2><p>{% if strict_student_feed and relevance == 'relevant' and not candidate_profile_available %}No candidate profile is available to verify matches. Switch to All discoveries to review collected roles.{% else %}Try broadening the filters or wait for the next scheduled scan.{% endif %}</p></div>{% endif %}
+      {% if focused_desktop %}</div>{% endif %}{% else %}<div class="empty"><span class="empty-mark" aria-hidden="true">⌕</span><h2>No matching jobs</h2><p>{% if strict_student_feed and relevance == 'relevant' and not candidate_profile_available %}No candidate profile is available to verify matches. Switch to All discoveries to review collected roles.{% else %}Try broadening the filters or wait for the next scheduled scan.{% endif %}</p></div>{% endif %}
     </section>
   </main>
   <script src="{{ url_for('static', path='ui.js') }}?v=20261016-4" defer></script>
   <script src="{{ url_for('static', path='personal-notes.js') }}?v=20261031" defer></script>
   <div class="job-feedback" role="status" aria-live="polite" hidden><span></span><button type="button" class="undo-dismiss" hidden>Undo</button><button type="button" class="close-feedback" aria-label="Close notification">&#215;</button></div>
   <script src="{{ url_for('static', path='job-actions.js') }}?v=1" defer></script>
-  {% if desktop_triage %}<div class="triage-feedback" role="status" aria-live="polite" hidden><span></span><button type="button" class="triage-undo" hidden>Undo</button><button type="button" class="triage-close" aria-label="Close notification">&#215;</button></div><script src="{{ url_for('static', path='desktop-triage.js') }}?v=4" defer></script>{% endif %}
+  {% if desktop_triage %}<div class="triage-feedback" role="status" aria-live="polite" hidden><span></span><button type="button" class="triage-undo" hidden>Undo</button><button type="button" class="triage-close" aria-label="Close notification">&#215;</button></div><script src="{{ url_for('static', path='desktop-triage.js') }}?v=5" defer></script>{% endif %}
 {% if desktop_triage %}{% include '_desktop_status_toast.html' %}{% endif %}
 {% if desktop_apply_workflow %}{% include "_desktop_apply_dialog.html" %}{% endif %}
+  {% if focused_desktop %}<script src="{{ url_for('static', path='desktop-focused.js') }}?v=2" defer></script>{% endif %}
 </body>
 </html>
