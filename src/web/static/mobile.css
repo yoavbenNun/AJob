@@ -673,3 +673,13 @@ textarea.card-note-input:focus-visible { outline:1px solid var(--strong); outlin
 .mobile-reason-options button:focus-visible { outline:2px solid var(--accent); }
 /* Keep Add Job above the mobile heading, not beside its copy. */
 .mobile-add-job-row { display:flex; justify-content:flex-end; margin:0 0 .55rem; }
+
+/* Compact intro and quieter cards, approved against the isolated mobile mockup.
+   Preserve the existing palette, touch controls, typography and Apply workflow. */
+.intro { margin-block:.5rem .65rem; padding:.7rem .9rem .8rem; border-radius:1.25rem; box-shadow:0 2px 8px #173b2910; background:linear-gradient(126deg,var(--hero),var(--hero-end)); }
+.intro::after { display:none; }
+.intro .overline { margin-bottom:.28rem; }
+.intro h1 { font-size:clamp(1.65rem,6vw,2.15rem); line-height:1.12; letter-spacing:-.045em; }
+.intro > p:last-child { margin-top:.3rem; font-size:.83rem; line-height:1.4; }
+.results--shared .job-list-item .job { box-shadow:0 2px 7px #173b2914,0 1px 0 var(--ridge) inset; }
+.results--shared .job-list-item .job-copy > strong { font-size:1.12rem; line-height:1.3; }
