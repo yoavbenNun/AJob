@@ -1,0 +1,68 @@
+
+/* Real local desktop focused workspace. Legacy cards remain functional if JS fails. */
+.focused-shell { max-width:1424px; padding-inline:clamp(1rem,2.5vw,2.6rem); }
+.focused-shell .app-bar {min-height:64px;}
+.focused-shell .hero.hero--desktop-quiet {min-height:0; padding: .95rem 0 .7rem; margin:0; color:#20354b; background:none; box-shadow:none; border:0; border-radius:0;}
+.focused-shell .hero h1 {font-size:1.65rem; color:#20354b; letter-spacing:-.04em;}
+.focused-shell .hero .eyebrow,.focused-shell .hero-copy {color:#52677f;}
+.focused-shell .hero-copy {font-size:.82rem;}
+.focused-shell .hero-actions--corner .sources-button--glass {color:#28495b;background:#fff;border:1px solid #d8e2eb;box-shadow:none;}
+.focused-shell .hero-actions--corner .sources-button--glass::after {border-color:#28495b;}
+.focused-shell .stats-grid {grid-template-columns:repeat(4,minmax(0,1fr)); gap:.25rem; padding:.3rem; background:#f8fafc;border:1px solid #d9e2ea;border-radius:11px; margin-bottom:.85rem;}
+.focused-shell .stats-grid .stat-card {display:flex; justify-content:center;align-items:center;gap:.55rem;padding:.55rem;min-height:44px;background:transparent;box-shadow:none;border:1px solid transparent;border-radius:7px;transform:none;}
+.focused-shell .stats-grid .stat-card small {display:none;}
+.focused-shell .stats-grid .stat-card span {font-size:.8rem;color:#52677f;}
+.focused-shell .stats-grid .stat-card strong {font-size:.78rem;padding:.18rem .4rem;background:#e9eef3;border-radius:5px;color:#476379;}
+.focused-shell .stats-grid .stat-card--accent {background:#fff;border-color:#b9ced9;box-shadow:inset 0 -2px #397a85;}
+.focused-shell .stats-grid .stat-card--accent span {font-weight:740;color:#173d56;}
+.focused-shell .stats-grid .stat-card.triage-over {outline:3px solid #397a85;}
+.focused-shell #opportunities.results-panel {padding:0;overflow:visible;background:#fff;border:1px solid #d8e2eb;border-radius:12px;box-shadow:none;}
+.focused-shell .results-heading {padding:.85rem .95rem;margin:0;border-bottom:1px solid #d8e2eb;background:#f8fafb;border-radius:12px 12px 0 0;}
+.focused-shell .results-heading .eyebrow {display:none;}
+.focused-shell .results-heading h2 {font-size:1rem;}
+.focused-shell .focused-grid:not(.focused-ready) {padding:1rem;}
+.focused-shell .focused-grid.focused-ready {display:grid;grid-template-columns:minmax(270px,335px) minmax(0,1fr);gap:0;align-items:stretch;}
+.focused-shell .focused-inbox:not([hidden]) {display:flex;flex-direction:column;min-width:0;border-right:1px solid #d8e2eb;}
+.focused-shell .focused-row {display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:.65rem;justify-content:start;align-items:start;text-align:left;min-height:80px;width:100%;padding:.9rem .85rem;border:0;border-left:3px solid transparent;border-bottom:1px solid #e8eef3;border-radius:0;background:#fff;color:#20354b;box-shadow:none;transform:none;cursor:pointer;}
+.focused-shell .focused-row:hover {background:#f6f8fa;transform:none;}
+.focused-shell .focused-row[aria-current=true] {border-left-color:#2c7783;background:#edf5f7;}
+.focused-shell .focused-row[hidden] {display:none!important;}
+.focused-row-title,.focused-row-score {display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere;}
+.focused-row-title strong {font-size:.9rem;line-height:1.35;}
+.focused-row-title small,.focused-row-score small {font-size:.76rem;color:#52677f;}
+.focused-row-score {text-align:right;font-variant-numeric:tabular-nums;}
+.focused-row-score strong {font-size:1.05rem;color:#27445c;}
+.focused-row-logo {width:32px;height:32px;}
+.focused-ready .job-grid {display:block;min-width:0;}
+.focused-ready .job-card:not([data-focused-active]) {display:none;}
+.focused-shell .focused-ready .job-card[data-focused-active] {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.4rem .8rem;align-items:start;min-width:0;border:0;border-radius:0;box-shadow:none;padding:1.1rem 1.25rem;background:#fff;overflow:visible;transform:none;}
+.focused-ready .job-card::before {display:none;}
+.focused-ready .job-card__heading {grid-column:1/-1;grid-row:1;margin:0;}
+.focused-ready .job-card h2 {grid-column:1;grid-row:2;min-height:0;margin:0;font-size:1.4rem;}
+.focused-ready .job-card .location {grid-column:1;grid-row:3;margin:0;font-size:.8rem;}
+.focused-ready .job-card > .desktop-apply-open {grid-column:2;grid-row:2/span 2;justify-self:end;min-height:44px;min-width:110px;background:#1f6670;color:#fff;}
+.focused-ready .job-card > .desktop-apply-open:disabled {opacity:.6;}
+.focused-ready .job-card__actions {grid-column:1;grid-row:4;margin:0;padding:.4rem 0;border:0;justify-content:flex-start;}
+.focused-ready .desktop-card-shortcuts {grid-column:2;grid-row:4;align-self:center;margin:0;padding:0;}
+.focused-ready .desktop-card-shortcuts .desktop-card-linkedin {transform:none;}
+.focused-ready .focused-detail-body {display:grid;grid-template-columns:minmax(0,1fr) minmax(185px,220px);grid-column:1/-1;grid-row:5;gap:1.1rem;padding-top:1rem;border-top:1px solid #dbe4ec;min-width:0;}
+.focused-detail-body h3 {font-size:1rem;margin:0 0 .6rem;}
+.focused-copy h3:not(:first-child) {margin-top:1.1rem;}
+.focused-copy p,.focused-copy li {font-size:.91rem;line-height:1.65;color:#45576d;overflow-wrap:anywhere;}
+.focused-description {white-space:pre-wrap;margin:0;}
+.focused-requirements {padding-inline-start:1.1rem;margin:0;}
+.focused-full-link {display:inline-flex;margin-top:.85rem;}
+.focused-match {min-width:0;border-left:1px solid #dbe4ec;padding-left:1rem;}
+.focused-match .fit-summary {border:0;padding-top:0;}
+.focused-match .fit-score strong {font-size:2.1rem;}
+.focused-match .fit-evidence {overflow-wrap:anywhere;}
+.focused-ready .focused-review {grid-column:1/-1;padding:.75rem .9rem;border:1px solid #e7d4a3;background:#fffaf0;border-radius:9px;}
+@media(max-width:1000px){.focused-shell .focused-grid.focused-ready{grid-template-columns:minmax(230px,30%) minmax(0,1fr)}.focused-ready .focused-detail-body{grid-template-columns:1fr}.focused-match{border-left:0;border-top:1px solid #dbe4ec;padding:1rem 0 0}}
+@media(max-width:730px){.focused-shell .stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.focused-shell .focused-grid.focused-ready{grid-template-columns:1fr}.focused-shell .focused-inbox:not([hidden]){border-right:0;border-bottom:1px solid #d8e2eb}.focused-shell .focused-ready .job-card[data-focused-active]{padding:.8rem}.focused-ready .job-card__actions{flex-wrap:wrap}}
+
+.focused-stage-controls {display:none;}
+.focused-ready .focused-stage-controls {display:flex;flex-wrap:wrap;grid-column:1/-1;grid-row:4;gap:.25rem;padding:.35rem 0;border-block:1px solid #dbe4ec;}
+.focused-stage-button {border:1px solid transparent;background:transparent;box-shadow:none;padding:.48rem .65rem;font-size:.78rem;color:#45576d;border-radius:7px;}
+.focused-stage-button[aria-pressed=true] {opacity:1;background:#edf5f7;border-color:#b9ced9;color:#173d56;}
+.focused-ready .job-card__actions,.focused-ready .desktop-card-shortcuts {grid-row:5;}
+.focused-ready .focused-detail-body {grid-row:6;}

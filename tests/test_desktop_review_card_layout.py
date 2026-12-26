@@ -116,6 +116,9 @@ def test_review_reason_grid_has_only_job_cards(possible_cards):
                     page.set_viewport_size({"width": width, "height": 1032})
                     for job_id, review_reason in expected.items():
                         card = page.locator(f'.job-card[data-job-id="{job_id}"]')
+                        page.locator(f'[data-focused-id="{job_id}"]').click()
+                        expect(card).to_have_attribute("data-focused-active", "")
+                        expect(page.locator(".job-card:visible")).to_have_count(1)
                         panel = card.get_by_text(review_reason, exact=True)
                         expect(panel).to_be_visible()
                         bounds, reason_bounds = card.bounding_box(), panel.bounding_box()
@@ -124,6 +127,29 @@ def test_review_reason_grid_has_only_job_cards(possible_cards):
                         assert reason_bounds["x"] + reason_bounds["width"] <= bounds["x"] + bounds["width"]
                         assert reason_bounds["y"] + reason_bounds["height"] <= bounds["y"] + bounds["height"]
                     assert page.evaluate("document.documentElement.scrollWidth") <= width
+                page.set_viewport_size({"width": 1280, "height": 900})
+                first, second = expected
+                page.evaluate("window.focusedMarker = 42")
+                page.locator(f'[data-focused-id="{first}"]').click()
+                page.locator(f'[data-focused-id="{second}"]').click()
+                page.go_back()
+                expect(page.locator(f'[data-focused-id="{first}"]')).to_have_attribute("aria-current", "true")
+                assert page.evaluate("window.focusedMarker") == 42
+                card = page.locator(f'.job-card[data-job-id="{first}"]')
+                expect(card.locator(".desktop-card-original")).to_be_visible()
+                expect(page.get_by_role("button", name="Add Job")).to_be_visible()
+                card.locator(".note-trigger").click()
+                card.locator("textarea").fill("Synthetic note")
+                card.locator('.note-form button[type=submit]').click()
+                expect(card.locator(".note-preview")).to_have_text("Synthetic note")
+                card.locator(".triage-dismiss").click()
+                expect(page.locator(f'[data-focused-id="{first}"]')).to_be_hidden()
+                page.locator(".triage-undo").click()
+                expect(page.locator(f'[data-focused-id="{first}"]')).to_have_attribute("aria-current", "true")
+                card.locator('[data-focused-move="reviewed"]').click()
+                expect(page.locator('[data-triage-target="reviewed"] strong')).to_have_text("1")
+                expect(page.locator(f'[data-focused-id="{first}"]')).to_be_hidden()
+                expect(page.locator(f'[data-focused-id="{second}"]')).to_have_attribute("aria-current", "true")
             finally:
                 browser.close()
     finally:
