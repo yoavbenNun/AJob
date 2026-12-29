@@ -155,6 +155,14 @@ def routes(adapter, *, origin, token):
         "milestone": {"artifact_id", "expected_status", "csrf_token", "milestone", "recorded"},
     }
 
+    manual = getattr(adapter, "manual_only", False)
+    if manual:
+        expected = {
+            "resume": {"expected_status", "csrf_token"},
+            "confirm": {"expected_status", "csrf_token", "operation_id", "message_sent"},
+            "milestone": {"artifact_id", "expected_status", "csrf_token", "milestone", "recorded", "expected_revision"},
+        }
+
     async def post(request: Request):
         path = request.scope["path"]
         action = path.rsplit("/", 1)[-1]
@@ -187,10 +195,12 @@ def routes(adapter, *, origin, token):
             if "contact" in fields and (not fields["contact"].strip() or len(fields["contact"]) > 120
                     or any(ord(ch) < 32 or ord(ch) == 127 for ch in fields["contact"])):
                 return Response(status_code=400)
-            if action == "confirm" and (fields["message_sent"] != "yes" or fields["pdf_reviewed"] != "yes"):
+            if action == "confirm" and (fields["message_sent"] != "yes" or (not manual and fields["pdf_reviewed"] != "yes")):
                 return Response(status_code=400)
             if action == "milestone" and (fields["milestone"] not in
-                    {"contact_replied", "referral_email_received"} or fields["recorded"] != "yes"):
+                    {"contact_replied", "referral_email_received"} or fields["recorded"] not in ({"yes", "no"} if manual else {"yes"})):
+                return Response(status_code=400)
+            if manual and action == "milestone" and not re.fullmatch(r"0|[1-9][0-9]{0,9}", fields["expected_revision"]):
                 return Response(status_code=400)
         except (UnicodeError, ValueError, KeyError):
             return Response(status_code=400)
@@ -211,4 +221,4 @@ def routes(adapter, *, origin, token):
             return Response(status_code=404, headers={"Cache-Control": "no-store"})
 
     return [Route("/jobs/{job_id:int}/apply/" + action, post, methods=["POST"])
-            for action in expected] + [Route("/jobs/{job_id:int}/apply/pdf/{artifact_id}", download, methods=["GET"])]
+            for action in expected] + ([] if manual else [Route("/jobs/{job_id:int}/apply/pdf/{artifact_id}", download, methods=["GET"])])

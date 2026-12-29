@@ -46,7 +46,8 @@ _REAL_APPLY_PATH = re.compile(r"/jobs/[1-9][0-9]{0,17}/apply/(resume|generate|co
 _REAL_PDF_PATH = re.compile(r"/jobs/[1-9][0-9]{0,17}/apply/pdf/[0-9a-f]{32}", re.ASCII)
 _PREVIEW_PDF_PATH = re.compile(r"/jobs/[1-9][0-9]{0,17}/apply-preview/pdf/[0-9a-f]{32}", re.ASCII)
 _PREVIEW_ASSETS = {"/mobile-apply-preview.css": ("mobile-apply-preview.css", "text/css"),
-                   "/mobile-apply-preview.js": ("mobile-apply-preview.js", "application/javascript")}
+                   "/mobile-apply-preview.js": ("mobile-apply-preview.js", "application/javascript"),
+                   "/manual-apply.js": ("manual-apply.js", "application/javascript")}
 _ASSETS = {
     "/manifest.webmanifest": ("mobile-manifest.webmanifest", "application/manifest+json"),
     "/app.css": ("mobile.css", "text/css"),

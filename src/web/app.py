@@ -106,13 +106,16 @@ def create_app(
     desktop_apply_preview=None,
     real_apply=None,
     enable_configured_apply: bool = False,
+    enable_manual_apply: bool = False,
 ) -> FastAPI:
     """Create a local dashboard backed by the configured job repository."""
     if source_health_path is None and cloud_services is None:
         source_health_path = os.environ.get("AJOB_SOURCE_HEALTH_PATH")
     from src.web.local_https_jobs import LocalHttpsJobRepository
     from src.web.real_apply import RealApplyAdapter
-    if enable_configured_apply and (real_apply is not None or cloud_services is not None or desktop_apply_preview is not None):
+    if enable_manual_apply and enable_configured_apply:
+        raise ValueError("Choose one Apply mode")
+    if (enable_manual_apply or enable_configured_apply) and (real_apply is not None or cloud_services is not None or desktop_apply_preview is not None):
         raise ValueError('Configured Apply is local-only and mutually exclusive with explicit preview/injection')
     if real_apply is not None and (not isinstance(real_apply, RealApplyAdapter) or cloud_services is not None or desktop_apply_preview is not None):
         raise ValueError("Real Apply is local-only and mutually exclusive with preview")
@@ -133,7 +136,7 @@ def create_app(
         repository = LocalHttpsJobRepository.from_env()
     else:
         repository = cloud_services.jobs if cloud_services else create_job_repository(database_path)
-    if enable_configured_apply:
+    if enable_configured_apply or enable_manual_apply:
         # Keep a canonical reference before installing the manual-import overlay.
         if isinstance(repository, (LocalHttpsJobRepository, PostgresJobRepository)):
             from src.applications.configured_apply import compose_real_apply
@@ -142,14 +145,22 @@ def create_app(
             def configured_cas(job_id, target, expected):
                 return canonical.update_status(job_id, target, expected_status=expected) is not None
 
-            real_apply = compose_real_apply(enabled=True, resume_directory=resume_directory,
-                read_canonical_job=canonical.get_by_id, compare_and_set=configured_cas)
+            if enable_manual_apply:
+                from src.web.manual_apply import compose_manual_apply
+                real_apply = compose_manual_apply(read_canonical_job=canonical.get_by_id, compare_and_set=configured_cas)
+            else:
+                real_apply = compose_real_apply(enabled=True, resume_directory=resume_directory,
+                    read_canonical_job=canonical.get_by_id, compare_and_set=configured_cas)
         else:
             # No unsupported fallback or production SQLite Apply writer.
             def unavailable(_):
                 raise ValueError("Real Apply requires the authoritative job repository")
-            real_apply = RealApplyAdapter(None, read_job=lambda _: None,
-                compare_and_set=lambda *_: False, render=unavailable, enabled=True, available=False)
+            if enable_manual_apply:
+                from src.web.manual_apply import ManualApplyAdapter
+                real_apply = ManualApplyAdapter(None, read_job=lambda _: None, compare_and_set=lambda *_: False, available=False)
+            else:
+                real_apply = RealApplyAdapter(None, read_job=lambda _: None,
+                    compare_and_set=lambda *_: False, render=unavailable, enabled=True, available=False)
     if isinstance(repository, PostgresJobRepository):
         repository.verify_schema()
         if cloud_services is None and source_health_postgres is None and os.environ.get(POSTGRES_OPT_IN) == "1":
@@ -1085,7 +1096,7 @@ def create_app(
         _validate_csrf(form, request_csrf(request))
         requested_status = form.get("status", [""])[0]
         if (desktop_apply_preview is not None or real_apply is not None) and requested_status == "applied":
-            raise HTTPException(status_code=403, detail="Use the Apply preview confirmation.")
+            raise HTTPException(status_code=403, detail="Use Apply to confirm this application.")
         if triage_enabled:
             if requested_status not in triage_labels:
                 raise HTTPException(status_code=400, detail="Unknown dashboard status")
@@ -1791,7 +1802,8 @@ def __getattr__(name):
     if name == "app":
         instance = create_app(
             resume_directory=os.getenv("RESUME_DIRECTORY"), strict_student_default=True,
-            enable_configured_apply=os.getenv("AJOB_REAL_APPLY") == "1"
+            enable_configured_apply=os.getenv("AJOB_REAL_APPLY") == "1",
+            enable_manual_apply=os.getenv("AJOB_MANUAL_APPLY") == "1"
         )
         globals()[name] = instance
         return instance

@@ -61,7 +61,18 @@ def main() -> int:
     notes = shared.with_name("personal_notes.db") if shared else None
     status_writer = jobs.postgres_status_writer()
     real_apply = None
-    if os.environ.get("AJOB_REAL_APPLY") == "1" and status_writer is not None:
+    manual_enabled = os.environ.get("AJOB_MANUAL_APPLY") == "1"
+    paid_enabled = os.environ.get("AJOB_REAL_APPLY") == "1"
+    if manual_enabled and paid_enabled:
+        print("Choose one Apply mode.", file=sys.stderr)
+        return 1
+    if manual_enabled and status_writer is None:
+        print("Manual Apply requires the canonical mobile status writer.", file=sys.stderr)
+        return 1
+    if manual_enabled:
+        from src.web.manual_apply import compose_manual_apply
+        real_apply = compose_manual_apply(read_canonical_job=jobs.get_current, compare_and_set=status_writer)
+    elif paid_enabled and status_writer is not None:
         from src.applications.configured_apply import compose_real_apply
         real_apply = compose_real_apply(enabled=True,
             resume_directory=os.environ.get("AJOB_MOBILE_DESKTOP_RESUME_DIRECTORY"),

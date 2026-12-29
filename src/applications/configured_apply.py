@@ -312,6 +312,8 @@ def compose_real_apply(*, enabled, resume_directory, read_canonical_job, compare
     try:
         root = private_root()
         guard = PrivateWindowsGuard(root)
+        from src.applications.manual_apply import reject_other_records
+        reject_other_records(root, guard, paid=False)
         protector = DPAPIProtector()
         store_file = root / _STORE_NAME
         guard(store_file)
