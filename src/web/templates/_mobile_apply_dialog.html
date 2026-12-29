@@ -1,3 +1,15 @@
+{% if mobile_apply_workflow.manual_only %}
+<dialog class="mobile-apply-sheet" data-apply-mode="manual" aria-labelledby="mobile-apply-title">
+  <form class="mobile-apply-form">
+    <div class="mobile-apply-handle" aria-hidden="true"></div>
+    <header class="mobile-apply-heading"><div><p class="overline">Application</p><h2 id="mobile-apply-title">Apply</h2><p class="mobile-apply-job"></p></div><button type="button" class="secondary-button mobile-apply-close" data-manual-cancel aria-label="Close">x</button></header>
+    <label class="mobile-apply-check"><input type="checkbox" name="message_sent"> I sent the LinkedIn message manually</label>
+    <p class="mobile-apply-note">Confirm this to track the application. Nothing is sent automatically.</p>
+    <p class="mobile-apply-message" data-manual-notice role="status" aria-live="polite"></p>
+    <div class="mobile-apply-footer"><button type="button" class="secondary-button" data-manual-cancel>Cancel</button><button type="submit" class="primary-button" data-manual-confirm disabled>Apply</button></div>
+  </form>
+</dialog>
+{% else %}
 <dialog class="mobile-apply-sheet" data-apply-mode="{{ 'real' if real_apply else 'preview' }}" aria-labelledby="mobile-apply-title">
   <form class="mobile-apply-form">
     <div class="mobile-apply-handle" aria-hidden="true"></div>
@@ -12,3 +24,5 @@
     <div class="mobile-apply-footer"><button type="button" class="secondary-button" data-mobile-apply-cancel>Cancel</button><button type="submit" class="primary-button" data-mobile-apply-confirm disabled>Apply</button></div>
   </form>
 </dialog>
+
+{% endif %}

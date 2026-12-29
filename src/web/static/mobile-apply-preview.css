@@ -60,3 +60,5 @@ html:has(.mobile-apply-sheet[open]) { overflow:hidden; }
 @media (max-width:360px) { .mobile-apply-artifact { grid-template-columns:36px minmax(0,1fr); } .mobile-apply-artifact a { grid-column:2; justify-content:flex-start; } }
 .mobile-apply-milestone-error { font-size:.8rem; color:var(--muted); margin:.45rem 0 0; }
 .mobile-apply-announcement { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+
+.mobile-apply-milestone-toggle[data-manual-toggle]:not(:disabled) { cursor:pointer; }
