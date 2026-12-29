@@ -34,6 +34,12 @@ activation. Keep private mail, profile and credentials out of logs and Git.
    the company-to-canonical-host map from approved official sources. Resolve the
    unique exact official requisition, tenant, active detail/title and destination;
    return None if unresolved. LinkedIn numeric alert IDs are not employer IDs.
+   If a provider company label differs from the configured canonical employer
+   (e.g. Marvell Technology vs Marvell), a trusted caller may supply an exact
+   employer_aliases mapping to run_verified_alert_worker. A mapping must
+   target an existing canonical employer in employer_hosts; it cannot shadow
+   a canonical name or be inferred from the alert. No aliases are configured
+   by default. A mapping alone is not proof of an official requisition.
 3. Invoke a one-pass run_verified_alert_worker on the host/process with the
    existing scanner database writer (ScanStore) and approved Stage A profile,
    not the dashboard role or its credentials. Dashboard processes only read the
