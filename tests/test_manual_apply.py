@@ -50,8 +50,13 @@ def setup(tmp_path, monkeypatch):
         personal_notes_database_path=tmp_path/"notes.db", notification_recipient_updater=None,
         contact_people_path=tmp_path/"contacts.json", source_health_path=tmp_path/"health.json",
         strict_student_default=True, real_apply=desktop_adapter)
+    shared = tmp_path/"desktop_job_triage.db"
+    with closing(sqlite3.connect(shared)) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS desktop_triage(job_id INTEGER PRIMARY KEY, stage TEXT, phone_stage TEXT)")
+        db.executemany("INSERT OR REPLACE INTO desktop_triage VALUES(?, 'relevant', NULL)",
+                       [(jid,) for jid in fixture.job_ids[:2]])
     mobile = create_mobile_app(repo, MobileAccess(PREVIEW_HOST, PREVIEW_OWNER),
-        status_writer=cas, real_apply=mobile_adapter)
+        status_writer=cas, real_apply=mobile_adapter, shared_triage_path=shared)
     return fixture, root, stores, calls, read, cas, desktop, mobile
 
 def _token(client, jid):
@@ -205,3 +210,88 @@ def test_manual_apply_browser_both_layouts(setup,mobile):
             assert "Download PDF" not in page.content()
             assert calls==[(first,"applied","new")]
         finally: browser.close()
+
+
+def test_pre_cas_read_timeout_rejects_known_unattempted_op(setup):
+    fixture,root,stores,calls,read,cas,*_=setup
+    jid=fixture.job_ids[0]
+    snapshot=read(jid)
+    read_calls=[]
+    def intermittent(job_id):
+        read_calls.append(job_id)
+        if len(read_calls)==2:
+            raise TimeoutError("Synthetic pre-CAS failure")
+        return read(job_id)
+    with pytest.raises(Conflict):
+        stores[0].confirm(snapshot,"6"*32,message_sent=True,read_job=intermittent,compare_and_set=cas)
+    assert calls==[] and read(jid).status=="new"
+    assert stores[1].resume(read(jid),read_job=read)=={"state":"empty"}
+    record=stores[1].confirm(read(jid),"7"*32,message_sent=True,read_job=read,compare_and_set=cas)
+    assert record.stage==1 and calls==[(jid,"applied","new")]
+
+
+def test_requested_manual_mobile_without_canonical_writer_refuses_start(monkeypatch,capsys):
+    from src.web import mobile_server
+    class FakeJobs:
+        def __init__(self, **kwargs): pass
+        def verify(self): pass
+        def postgres_status_writer(self): return None
+    monkeypatch.setenv("AJOB_MOBILE_HOST", PREVIEW_HOST)
+    monkeypatch.setenv("AJOB_MOBILE_USER", PREVIEW_OWNER)
+    monkeypatch.setenv("AJOB_MANUAL_APPLY","1")
+    monkeypatch.delenv("AJOB_REAL_APPLY",raising=False)
+    monkeypatch.setattr(mobile_server,"MobileJobs",FakeJobs)
+    monkeypatch.setattr(mobile_server,"configured_profile",lambda:None)
+    monkeypatch.setattr(mobile_server.uvicorn,"run",lambda *a,**kw:pytest.fail("Should not start"))
+    assert mobile_server.main()==1
+    assert "Manual Apply requires the canonical mobile status writer." in capsys.readouterr().err
+
+
+def test_homepage_select_second_row_and_applied_badges_both_layouts(setup):
+    fixture,root,stores,calls,read,cas,desktop,mobile=setup
+    with served(desktop,False) as origin, served(mobile,True) as mobile_origin, sync_playwright() as pw:
+        channel=os.environ.get("AJOB_TEST_BROWSER_CHANNEL")
+        if not channel and not Path(pw.chromium.executable_path).is_file():
+            pytest.skip("Chromium not installed")
+        browser=pw.chromium.launch(headless=True,channel=channel)
+        try:
+            page=browser.new_page(viewport={"width":1440,"height":900})
+            phone=browser.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+            page.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
+            phone.route("**/*",lambda route:route.continue_() if route.request.url.startswith(mobile_origin+"/") else route.abort())
+            page.goto(origin+"/?relevance=relevant")
+            rows=page.locator(".focused-row")
+            expect(rows).to_have_count(2)
+            second=int(rows.nth(1).get_attribute("data-focused-id"))
+            first=int(rows.nth(0).get_attribute("data-focused-id"))
+            assert {first,second}==set(fixture.job_ids[:2])
+            rows.nth(1).click()
+            expect(rows.nth(1)).to_have_attribute("aria-current","true")
+            card=page.locator(f'.job-card[data-job-id="{second}"]')
+            expect(card).to_have_attribute("data-focused-active","")
+            card.locator("[data-desktop-apply-open]").click()
+            dialog=page.locator('[data-apply-mode="manual"]')
+            expect(dialog.locator(".desktop-apply-job")).to_have_text(fixture.repository.get_by_id(second).title)
+            expect(dialog.locator('input[name="message_sent"]')).to_be_enabled()
+            dialog.locator('input[name="message_sent"]').check()
+            dialog.locator("[data-manual-confirm]").click()
+            expect(page.locator("[data-manual-progress]")).to_contain_text("Stage 1")
+            assert read(second).status=="applied" and read(first).status=="new"
+            assert calls==[(second,"applied","new")]
+            page.locator('[data-manual-toggle="referral_email_received"]').click()
+            expect(page.locator("[data-manual-progress]")).to_contain_text("Stage 3")
+            phone.goto(mobile_origin+f"/jobs/{first}")
+            phone.locator("[data-mobile-apply-open]").click()
+            dialog=phone.locator('[data-apply-mode="manual"]')
+            expect(dialog.locator('input[name="message_sent"]')).to_be_enabled()
+            dialog.locator('input[name="message_sent"]').check()
+            dialog.locator("[data-manual-confirm]").click()
+            expect(phone.locator("[data-manual-progress]")).to_contain_text("Stage 1")
+            page.goto(origin+"/?relevance=applied")
+            phone.goto(mobile_origin+"/?view=applied")
+            for jid,stage in ((first,1),(second,3)):
+                expect(page.locator(f'.focused-row[data-focused-id="{jid}"] [data-focused-row-stage]')).to_have_text(f"Stage {stage}")
+                expect(page.locator(f'.job-card[data-job-id="{jid}"] [data-apply-stage]')).to_have_text(f"Stage {stage}")
+                expect(phone.locator(".job-list-item").filter(has=phone.locator(f'a.job-detail-trigger[href="/jobs/{jid}"]')).locator(".mobile-apply-progress")).to_have_text(f"Stage {stage}")
+        finally:
+            browser.close()

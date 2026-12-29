@@ -158,9 +158,15 @@ class ManualApplyStore:
                 return _record(self._active(db, key))
         try:
             self._same_job(job, read_job)
-        except Conflict:
-            self._reject(operation_id)
-            raise
+        except Exception:
+            # This read failed before the CAS callback was invoked, so a
+            # durable rejection is safe. If rejection cannot be committed,
+            # preserve the pending intent rather than invite another attempt.
+            try:
+                self._reject(operation_id)
+            except Exception:
+                raise Pending("Confirmation outcome uncertain; owner review required.") from None
+            raise Conflict("Job could not be verified. Refresh before applying.") from None
         try:
             changed = compare_and_set(job.job_id, "applied", job.status)
         except Exception:

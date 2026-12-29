@@ -66,7 +66,10 @@ def main() -> int:
     if manual_enabled and paid_enabled:
         print("Choose one Apply mode.", file=sys.stderr)
         return 1
-    if manual_enabled and status_writer is not None:
+    if manual_enabled and status_writer is None:
+        print("Manual Apply requires the canonical mobile status writer.", file=sys.stderr)
+        return 1
+    if manual_enabled:
         from src.web.manual_apply import compose_manual_apply
         real_apply = compose_manual_apply(read_canonical_job=jobs.get_current, compare_and_set=status_writer)
     elif paid_enabled and status_writer is not None:

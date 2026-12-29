@@ -2,7 +2,12 @@
 
 Opt-in local Windows mode: set AJOB_MANUAL_APPLY=1 in both installed desktop
 and private mobile processes only after testing and owner approval. Leave
-AJOB_REAL_APPLY disabled. Both modes default off and are mutually exclusive.
+AJOB_REAL_APPLY disabled. Both modes default off and are mutually exclusive. Stop both local
+dashboard processes before changing either mode flag and start both services
+with the same flags; mixed running versions/modes are unsupported. Future
+paid-mode reactivation with manual history needs explicit review, not an
+in-place switch. A requested manual mode without a canonical mobile status
+writer refuses startup.
 
 Manual Apply has no contact-name input, PDF generation or download, source CV
 mapping, credential, budget ledger, external request or outreach. It uses the
