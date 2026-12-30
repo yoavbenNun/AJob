@@ -37,13 +37,18 @@ def promote_verified_alert(
     profile: ResumeProfile,
     *,
     employer_hosts: Mapping[str, frozenset[str]],
+    source: Literal["verified-employer-alert", "Jobs data: Goozali"] = "verified-employer-alert",
 ) -> PromotionStatus:
     """Insert a normal card, without an email or any touch to an existing job.
 
     No production caller is wired. Both this feature and the shared Stage A
     reader must be enabled before a deployment can use it.
     """
-    if os.getenv("AJOB_VERIFIED_ALERT_PROMOTION") != "1" or not stage_a_enabled():
+    if source not in {"verified-employer-alert", "Jobs data: Goozali"}:
+        return "invalid"
+    flag = ("AJOB_GOOZALI_INGESTION" if source == "Jobs data: Goozali"
+            else "AJOB_VERIFIED_ALERT_PROMOTION")
+    if os.getenv(flag) != "1" or not stage_a_enabled():
         return "disabled"
     if not all(field.strip() for field in (posting.company, posting.requisition_id,
                                            posting.title, posting.location)):
@@ -62,7 +67,7 @@ def promote_verified_alert(
     if not requirements or description_problem(description, requirements):
         return "invalid"
     job = JobPosting(posting.title.strip(), posting.company, posting.location.strip(),
-                     url, description, requirements, source="verified-employer-alert")
+                     url, description, requirements, source=source)
     classification, reason = decide(job, profile)
     if classification not in {"relevant", "possible"}:
         return "excluded"
