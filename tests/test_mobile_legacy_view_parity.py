@@ -135,6 +135,9 @@ def test_legacy_choice_keeps_same_job_in_all_discoveries_on_both_dashboards(
         def verify(self):
             pass
 
+        def close(self):
+            captured["closed"] = True
+
         def list_all(self):
             return repo.list_all()
 
@@ -150,6 +153,7 @@ def test_legacy_choice_keeps_same_job_in_all_discoveries_on_both_dashboards(
     monkeypatch.setattr(mobile_server, "configured_profile", lambda: parse_resume_text(raw_profile))
     monkeypatch.setattr(mobile_server.uvicorn, "run", lambda app, **_: captured.update(app=app))
     assert mobile_server.main() == 0
+    assert captured["closed"] is True
 
     with TestClient(desktop_app, base_url="http://127.0.0.1") as computer, TestClient(
             captured["app"], base_url="https://" + HOST, client=("127.0.0.1", 53000),
