@@ -22,7 +22,15 @@ change only**; do not independently merge overlapping dependencies.
 - Only a credible local student/intern listing with exact employer requisition
   identity and a positive independent eligibility gate can become **Needs Review**
   (stored possible/confirm_study_evidence). It is explicitly unverified, not
-  Relevant, with readable reason. Malformed experience or management metadata fails closed; contradictory seniority is negative-only. Provider score is never used; no CV sent.
+  Relevant, with readable reason. Company list snippets never promote:
+  only high-signal computing student titles with trusted identity receive an
+  exact authenticated GET /api/v1/jobs/{id}. The response must bind the same
+  employer, requisition, provider ID, title, city and open state; no degraded,
+  missing or malformed original full description. The known structured
+  "Full Time" provider label alone is uncertain (confirmed by user decision);
+  explicit full-time text, mandatory prior experience, foreign/remote ambiguity,
+  Jerusalem and seniority/team leadership remain hard exclusions. Any possible
+  role warns the owner to confirm work hours and student eligibility. Malformed experience or management metadata fails closed; contradictory seniority is negative-only. Provider score is never used; no CV sent.
 - Direct/provider duplicate keys use employer, namespace and requisition;
   lock/insert/outbox occurs in one owned-window transaction. Existing statuses,
   notes, decisions and source remain untouched. An unresolved legacy URL with
@@ -44,7 +52,10 @@ change only**; do not independently merge overlapping dependencies.
   reserved durably before network, including crashes/timeouts. Local UTC-day
   max 450 and server reported ceiling 480 retain headroom below the 500/day plan;
   cross-company 1.1s pacing under 60/min. First page reserve for each remaining
-  company, up to 40 pages/company within pass budget. HTTP 429/Retry-After
+  company, up to 40 pages/company within pass budget. Detail enrichment
+  uses the identical reservation and timeout transport, with first-list-page
+  priority for unvisited companies. List coverage is reported separately from
+  confirmed details and incomplete/deferred details. HTTP 429/Retry-After
   cooldown persists across windows; all HTTP 5xx stop the pass. A complete final page retains valid data but an exhausted minute/daily header stops the next company; smaller advertised daily limits persist a hold to UTC reset. No retry. Missing/invalid keys, subscription,
   quota/partial responses fail closed; never claim a direct success from them.
   This local scanner ledger does not account for future use of the same account

@@ -27,6 +27,7 @@ class Evidence:
     experience_min: int | None = 0
     posted_on_goozali: bool = False
     seniority_conflict: bool = False
+    detail_confirmed: bool = True
 
 
 def resolver(company, url):
@@ -62,7 +63,7 @@ def test_verified_canonical_fit_downgraded_and_never_mutates():
     assert job==before
     assert decide(job,PROFILE)==("excluded","not_reviewable_student")
     assert reason(replace(job,stage_a_classification=MISSING_DETAIL[0],stage_a_reason=MISSING_DETAIL[1])) == (
-        "Goozali listing; confirm employer details and student eligibility."
+        "Goozali listing; confirm employer details, work hours and student eligibility."
     )
     assert stored(replace(job,stage_a_classification="relevant",stage_a_reason="verified_student"))==(None,None)
     assert reason(replace(job,source="",stage_a_classification=MISSING_DETAIL[0],stage_a_reason=MISSING_DETAIL[1])) != reason(
@@ -81,10 +82,10 @@ def test_marvell_synthetic_workday_role_identity_and_details_not_verified():
     assert run(listing)[0]=="excluded"
 
 
-def test_specific_canonical_listing_only_rule_may_remain_possible():
+def test_canonical_listing_only_rule_still_requires_full_provider_detail():
     evidence=Evidence(title="Software Engineering Student",about_role="",requirements="",employment_type="")
     assert decide(replace(job_for(evidence),source=""),PROFILE)==MISSING_DETAIL
-    assert run(evidence)==MISSING_DETAIL
+    assert run(evidence)[0]=="excluded"
 
 
 @pytest.mark.parametrize("changes", [
@@ -181,3 +182,13 @@ def test_resolver_receives_original_claim_and_job_is_bound_to_canonical_url():
 
 def test_negative_structured_seniority_is_excluded():
     assert run(Evidence(seniority_conflict=True))[0] == "excluded"
+
+
+@pytest.mark.parametrize("title", ["AI Engineer Intern", "Backend Intern", "Software Engineering Intern"])
+def test_full_time_label_alone_uncertain_after_exact_full_detail(title):
+    evidence=Evidence(title=title, employment_type="Full Time")
+    assert run(evidence)==MISSING_DETAIL
+    assert run(replace(evidence, detail_confirmed=False))[0]=="excluded"
+    assert run(replace(evidence, about_role="Full-time position. Develop Python services."))[0]=="excluded"
+    assert run(replace(evidence, about_role="Employment type: Full Time. Develop Python services."))[0]=="excluded"
+    assert run(replace(evidence, about_role="We offer 40 hours per week. Develop Python services."))[0]=="excluded"

@@ -43,7 +43,7 @@ HINT = GoozaliHint(
     "00000000-0000-4000-8000-000000000001", "Marvell", "Software Engineer Intern",
     "Petah Tikva, Israel", URL, "Develop Python software and test algorithms for an internal engineering project.",
     "Currently pursuing a B.Sc. in Computer Science or Software Engineering. Python and Git. 20 hours per week.",
-    "Part time", 0,
+    "Part time", 0, detail_confirmed=True,
 )
 SETTINGS = SmtpSettings("localhost", 25, "", "", "from@example.test", "to@example.test", False)
 
@@ -94,6 +94,14 @@ def packet(rows, page=1, *, more=False, size=25, total=None, calls=1, **extra):
             {"X-Goozali-Plan": "plus", "X-Goozali-Calls-Today": str(calls), "X-Goozali-Daily-Limit": "500"})
 
 
+def detail_packet(hint=HINT, calls=2, **changes):
+    row = fetch_row(hint)
+    row["description"] = hint.about_role
+    return {"job": row | changes, "degraded": False}, {
+        "X-Goozali-Plan": "plus", "X-Goozali-Calls-Today": str(calls),
+        "X-Goozali-Daily-Limit": "500"}
+
+
 def run(store, run_id, slot, clock, transport, **kwargs):
     return run_provider_window(store, run_id, slot, seconds=300, cancelled=lambda: False,
                                profile=PROFILE, transport=transport, monotonic=clock.monotonic,
@@ -123,7 +131,7 @@ def test_transactional_possible_and_normal_mail(environment):
     rec, = _cloud_recommendations(summary)
     assert rec.eligibility_status == "potentially_eligible" and rec.source_credit == "Jobs data: Goozali"
     content = compose_scan_summary(SETTINGS, summary, (rec,)).get_content()
-    assert "Goozali listing; confirm employer details and student eligibility." in content
+    assert "Goozali listing; confirm employer details, work hours and student eligibility." in content
     assert content.count("Jobs data: Goozali") == 1
 
 
@@ -167,7 +175,7 @@ def test_exact_provider_labels_to_registry_canonical_company(environment, compan
 @pytest.mark.parametrize("changes,expected", [
     ({"city": "London, UK"}, "excluded"),
     ({"city": "Jerusalem, Israel"}, "excluded"),
-    ({"employment_type": "Full Time"}, "excluded"),
+    ({"employment_type": "Full Time", "detail_confirmed": False}, "excluded"),
     ({"requirements": "Full-time work only."}, "excluded"),
     ({"experience_min": 2}, "excluded"),
     ({"apply_url": "https://example.test/attacker"}, "unverified_identity"),
@@ -230,15 +238,19 @@ def test_52_exact_company_lookups_separate_from_direct_coverage(environment):
     calls = []
     def transport(url, key, timeout):
         query = parse_qs(urlsplit(url).query)
-        assert urlsplit(url).path == "/api/v1/jobs"
+        if urlsplit(url).path != "/api/v1/jobs":
+            assert urlsplit(url).path == "/api/v1/jobs/" + HINT.provider_id
+            calls.append("detail")
+            return detail_packet(calls=len(calls))
         name, = query["company"]
         calls.append(name)
         rows = [fetch_row(HINT)] if name == "Marvell" else []
         return packet(rows, calls=len(calls))
     report = run(store, run_id, slot, clock, transport)
     assert report["state"] == "complete" and report["expected"] == report["completed"] == 52
-    assert len(calls) == len(set(calls)) == 52 and report["counts"] == {"inserted": 1}
-    assert report["pass_calls"] == report["day_reserved"] == 52
+    assert len(calls) == len(set(calls)) == 53 and report["counts"]["inserted"] == 1
+    assert report["counts"]["detail_complete"] == 1
+    assert report["pass_calls"] == report["day_reserved"] == 53
     direct = store.execute("SELECT company,metrics FROM scan_source_metrics WHERE run_id=?", (run_id,)).fetchall()
     assert len(direct) == 1 and direct[0]["company"] == "Direct"
     assert json.loads(direct[0]["metrics"])["discovered_unique"] == 17
@@ -350,7 +362,8 @@ def test_actual_scheduled_tick_email_and_both_dashboard_routes(environment, monk
 
     def transport(url, key, timeout):
         calls.append(url)
-        return packet([fetch_row(HINT)], calls=len(calls))
+        return (detail_packet(calls=len(calls)) if urlsplit(url).path != "/api/v1/jobs"
+                else packet([fetch_row(HINT)], calls=len(calls)))
 
     def provider_runner(owned_store, run_id, slot, **options):
         return run_provider_window(owned_store, run_id, slot, profile=PROFILE, transport=transport,
@@ -367,10 +380,10 @@ def test_actual_scheduled_tick_email_and_both_dashboard_routes(environment, monk
     tick = lambda: scheduled_tick(companies, repo, SETTINGS, recommendations=_cloud_recommendations,
                                  clock=clock, scanner=scanner, sender=lambda _, message: sent.append(message))
     assert tick() == 0
-    assert len(calls) == 1 and len(sent) == 1
+    assert len(calls) == 2 and len(sent) == 1
     assert "Jobs data: Goozali" in sent[0].get_content()
-    assert "Goozali listing; confirm employer details and student eligibility." in sent[0].get_content()
-    assert tick() == 0 and len(calls) == len(sent) == 1
+    assert "Goozali listing; confirm employer details, work hours and student eligibility." in sent[0].get_content()
+    assert tick() == 0 and len(calls) == 2 and len(sent) == 1
     saved, = repo.list_all()
     assert ingest(store, None, write=False) == {"duplicate": 1}
     db = tmp_path / "jobs.db"
@@ -405,7 +418,7 @@ def test_complete_final_page_exhaustion_stops_next_company_and_future_slot(envir
         return data, headers | limit
     report = run(store, run_id, slot, clock, transport)
     assert report["state"] == "partial_" + stop and report["completed"] == 1
-    assert len(calls) == 1 and len(repo.list_all()) == 1
+    assert len(calls) == 1 and not repo.list_all() and report["counts"]["detail_deferred"] == 1
     finish(store, run_id)
     clock.value = datetime(2026, 12, 30, 9, 17, tzinfo=timezone.utc)
     slot, run_id = claim(store)
@@ -418,3 +431,123 @@ def test_structured_seniority_conflict_held_even_with_intern_title(environment):
     slot, _ = claim(store)
     assert ingest(store, slot, (replace(HINT, seniority_conflict=True),)) == {"excluded": 1}
     assert not repo.list_all()
+
+
+@pytest.mark.parametrize("changes", [
+    {"description": None}, {"description": "Full-time job. Develop Python software."},
+    {"description": ""},
+    {"id": "00000000-0000-4000-8000-000000000009"},
+    {"company": {"name": "Cisco"}},
+    {"title": "Different student vacancy"}, {"city": "London, UK"},
+    {"open": False}, {"isManagerial": True}, {"experienceYears": {"min": 3}},
+    {"applyUrl": BASE + "/en-US/MarvellCareers/job/Petah-Tikva/Intern_9998877"},
+])
+def test_paid_detail_fail_closed_and_no_list_only_insert(environment, monkeypatch, changes):
+    store, repo, clock = environment
+    monkeypatch.setattr("src.scheduling.goozali_window.PROVIDER_SCOPE", {"Marvell": "Marvell"})
+    slot, run_id = claim(store)
+    listed = replace(HINT, employment_type="Full Time")
+    calls = []
+    def transport(url, key, timeout):
+        calls.append(url)
+        if urlsplit(url).path == "/api/v1/jobs":
+            return packet([fetch_row(listed)], calls=len(calls))
+        return detail_packet(listed, len(calls), **changes)
+    report = run(store, run_id, slot, clock, transport)
+    assert len(calls) == 2 and not repo.list_all()
+    assert not store.execute("SELECT 1 FROM notification_outbox").fetchone()
+    assert report["counts"]["detail_requests"] == 1
+
+
+def test_full_detail_provider_label_uncertainty_still_only_possible(environment, monkeypatch):
+    store, repo, clock = environment
+    monkeypatch.setattr("src.scheduling.goozali_window.PROVIDER_SCOPE", {"Marvell": "Marvell"})
+    slot, run_id = claim(store)
+    listed = replace(HINT, title="AI Engineer Intern", employment_type="Full Time")
+    calls = []
+    def transport(url, key, timeout):
+        calls.append(url)
+        if urlsplit(url).path == "/api/v1/jobs":
+            return packet([fetch_row(listed)], calls=len(calls))
+        return detail_packet(listed, len(calls))
+    report = run(store, run_id, slot, clock, transport)
+    assert report["counts"]["inserted"] == 1 and report["counts"]["detail_complete"] == 1
+    saved, = repo.list_all()
+    assert (saved.stage_a_classification, saved.stage_a_reason) == MISSING_DETAIL
+    assert not saved.is_relevant and "work hours" in reason(saved)
+
+
+def test_detail_budget_preserves_future_company_first_page(environment, monkeypatch):
+    store, repo, clock = environment
+    monkeypatch.setattr("src.scheduling.goozali_window.PROVIDER_SCOPE", {"Marvell": "Marvell", "Cisco": "Cisco"})
+    monkeypatch.setattr("src.storage.provider_quota.PER_PASS_CALLS", 2)
+    slot, run_id = claim(store)
+    calls = []
+    def transport(url, key, timeout):
+        calls.append(url)
+        assert urlsplit(url).path == "/api/v1/jobs"
+        name, = parse_qs(urlsplit(url).query)["company"]
+        return packet([fetch_row(HINT)] if name == "Marvell" else [], calls=len(calls))
+    report = run(store, run_id, slot, clock, transport)
+    assert len(calls) == 2 and report["completed"] == 2 and report["state"] == "partial_enrichment"
+    assert report["counts"]["detail_deferred"] == 1 and not repo.list_all()
+
+
+def test_detail_rate_limit_stops_other_company_until_cooldown(environment, monkeypatch):
+    store, repo, clock = environment
+    monkeypatch.setattr("src.scheduling.goozali_window.PROVIDER_SCOPE", {"Marvell": "Marvell", "Cisco": "Cisco"})
+    slot, run_id = claim(store)
+    calls = []
+    def transport(url, key, timeout):
+        calls.append(url)
+        if urlsplit(url).path == "/api/v1/jobs":
+            return packet([fetch_row(HINT)], calls=len(calls))
+        raise HTTPError(url, 429, "synthetic", {"Retry-After": "14400"}, None)
+    report = run(store, run_id, slot, clock, transport)
+    assert len(calls) == 2 and report["state"] == "partial_rate_limited"
+    assert report["counts"]["detail_rate_limited"] == 1 and not repo.list_all()
+
+
+@pytest.mark.parametrize("response_state", ["degraded", "not_found"])
+def test_detail_degraded_or_missing_never_promotes_list(environment, monkeypatch, response_state):
+    store, repo, clock = environment
+    monkeypatch.setattr("src.scheduling.goozali_window.PROVIDER_SCOPE", {"Marvell": "Marvell"})
+    slot, run_id = claim(store)
+    calls = []
+    def transport(url, key, timeout):
+        calls.append(url)
+        if urlsplit(url).path == "/api/v1/jobs":
+            return packet([fetch_row(HINT)], calls=len(calls))
+        if response_state == "not_found":
+            raise HTTPError(url, 404, "synthetic", None, None)
+        payload, headers = detail_packet(calls=len(calls))
+        return payload | {"degraded": True}, headers
+    report = run(store, run_id, slot, clock, transport)
+    assert report["counts"]["detail_" + response_state] == 1 and len(calls) == 2
+    assert not repo.list_all()
+
+
+def test_exhausted_after_valid_detail_preserves_possible_and_stops_next_company(environment, monkeypatch):
+    store, repo, clock = environment
+    monkeypatch.setattr("src.scheduling.goozali_window.PROVIDER_SCOPE", {"Marvell": "Marvell", "Cisco": "Cisco"})
+    slot, run_id = claim(store)
+    calls = []
+    def transport(url, key, timeout):
+        calls.append(url)
+        if urlsplit(url).path == "/api/v1/jobs":
+            return packet([fetch_row(HINT)], calls=len(calls))
+        payload, headers = detail_packet(calls=len(calls))
+        return payload, headers | {"X-RateLimit-Remaining": "0", "Retry-After": "120"}
+    report = run(store, run_id, slot, clock, transport)
+    assert report["state"] == "partial_minute_budget_exhausted" and len(calls) == 2
+    assert report["counts"]["inserted"] == 1 and report["completed"] == 1
+    assert len(repo.list_all()) == 1
+
+
+def test_detail_fetch_refuses_untrusted_or_malformed_identity_before_transport(environment):
+    from src.notifications.goozali import fetch_goozali_detail
+    for hint in (replace(HINT, provider_id="invalid-id"),
+                 replace(HINT, apply_url="https://example.test/unknown"),
+                 replace(HINT, company="Outside Scope")):
+        detail = fetch_goozali_detail(hint, transport=lambda *args: pytest.fail("network"))
+        assert detail.state in {"outside_scope", "unverified_identity"}

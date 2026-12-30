@@ -41,6 +41,7 @@ class ProviderListingEvidence(Protocol):
     experience_min: int | None
     posted_on_goozali: bool
     seniority_conflict: bool
+    detail_confirmed: bool
 
 
 class ProviderIdentity(Protocol):
@@ -134,6 +135,33 @@ def _eligible_location(city: str) -> bool:
 _EXPLICIT_LOCATION = re.compile(r"\b(?:job |work )?location\s*:\s*([^.;\n]{1,100})", re.I)
 
 
+def provider_detail_worthy(hint, *, resolve_identity) -> bool:
+    """Narrow high-signal prefilter for a paid provider detail call, not a decision."""
+    try:
+        if hint.posted_on_goozali is not False or hint.seniority_conflict is not False:
+            return False
+        if hint.experience_min is not None and (type(hint.experience_min) is not int
+                                                or hint.experience_min != 0):
+            return False
+        identity = resolve_identity(hint.company, hint.apply_url)
+        if identity is None or not _eligible_location(hint.city):
+            return False
+        title = unicodedata.normalize("NFKC", hint.title)
+        if not (is_hebrew_computing_student_title(title)
+                or (_STUDENT_TITLE.search(title) and _COMPUTING_TITLE.search(title))):
+            return False
+        job = JobPosting(title, identity.company, hint.city, identity.canonical_url,
+                         clean_job_text(hint.about_role), clean_job_text(hint.requirements))
+        body = "\n".join((title, job.description, job.requirements)).casefold()
+        return not (_SENIOR_TITLE.search(title) or hebrew_senior_title(title)
+                    or _STUDENT_CONTRADICTION.search(body)
+                    or _FULL_TIME_OR_NO_PART_TIME.search(body)
+                    or requires_prior_work_experience(job)
+                    or re.search(r"\bfull[-\s]+time\s+work\s+only\b", body))
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
 def decide_provider_review(
     job: JobPosting,
     profile: ResumeProfile,
@@ -162,7 +190,8 @@ def decide_provider_review(
             return _EXCLUDED
         if not all(value.strip() for value in fields[:5]):
             return _EXCLUDED
-        if evidence.posted_on_goozali is not False or evidence.seniority_conflict is not False:
+        if (evidence.posted_on_goozali is not False or evidence.seniority_conflict is not False
+                or evidence.detail_confirmed is not True):
             # Member-posted content is not sufficient for this gate.
             return _EXCLUDED
         minimum = evidence.experience_min
@@ -192,10 +221,18 @@ def decide_provider_review(
     if any(not _eligible_location(value.strip()) for value in
            _EXPLICIT_LOCATION.findall(description + "\n" + requirements)):
         return _LOCATION_EXCLUDED
-    body = "\n".join((title, description, requirements, evidence.employment_type)).casefold()
+    # Goozali's structured Full Time label has been observed to contradict
+    # original employer text. It is never positive eligibility evidence:
+    # only the exact full original detail can route this job to manual review.
+    # Preserve raw detail boundaries to catch explicit full-time headers.
+    body = "\n".join((title, evidence.about_role, evidence.requirements,
+                      description, requirements)).casefold()
     if (
-        _FULL_TIME_METADATA.search(evidence.employment_type)
+        (_FULL_TIME_METADATA.search(evidence.employment_type)
+         and " ".join(evidence.employment_type.casefold().split()) != "full time")
         or _FULL_TIME_OR_NO_PART_TIME.search(body)
+        or re.search(r"\b(?:time type|employment type|job type)\s*:\s*full[-\s]+time\b"
+                     r"|\bfull[-\s]+time\s+work\s+only\b", body, re.I)
         or _SENIOR_TITLE.search(title)
         or hebrew_senior_title(title)
         or hebrew_student_title_conflict(title, description, requirements)
@@ -213,7 +250,7 @@ def decide_provider_review(
 
     # A captured error/challenge page is not a credible title-only record.
     # Genuine missing description still follows canonical title-only policy.
-    if (description or requirements) and description_problem(description, requirements):
+    if not description or description_problem(description, requirements):
         return _EXCLUDED
     # Canonical Stage A fails closed for this provenance marker by design.
     # Assess a neutral, non-mutating copy using the unchanged classifier and

@@ -4,7 +4,7 @@ Only the documented public, authenticated JSON endpoints are used; neither the
 provider site nor an arbitrary apply URL is fetched. A result is a dated
 provider discovery snapshot, never a completed direct employer scan.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import json
 import os
@@ -38,6 +38,7 @@ class GoozaliHint:
     experience_min: int | None = None
     posted_on_goozali: bool = False
     seniority_conflict: bool = False
+    detail_confirmed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +56,15 @@ class GoozaliBatch:
     @property
     def discovered_companies(self) -> tuple[str, ...]:
         return tuple(sorted({hint.company for hint in self.hints}))
+
+
+@dataclass(frozen=True, slots=True)
+class GoozaliDetail:
+    state: str
+    hint: GoozaliHint | None = None
+    calls_today: int | None = None
+    retry_after_seconds: int | None = None
+    stop_after_snapshot: str | None = None
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -330,3 +340,79 @@ def fetch_goozali(
             return GoozaliBatch("invalid_or_unavailable", scope, pages=pages,
                                 calls_today=calls_today)
     return GoozaliBatch("page_limit", scope, pages=pages, calls_today=calls_today)
+
+def fetch_goozali_detail(hint: GoozaliHint, *, timeout: float = 20,
+                         transport: Callable = _read) -> GoozaliDetail:
+    """One bounded Plus detail call on the fixed API origin, not an apply URL."""
+    if os.getenv(FLAG) != "1":
+        return GoozaliDetail("disabled")
+    if hint.company not in goozali_scope.PROVIDER_SCOPE or hint.posted_on_goozali:
+        return GoozaliDetail("outside_scope")
+    from src.notifications.provider_job_identity import trusted_provider_job_identity
+    identity = trusted_provider_job_identity(hint.company, hint.apply_url)
+    try:
+        if identity is None or str(UUID(hint.provider_id)) != hint.provider_id:
+            return GoozaliDetail("unverified_identity")
+    except (ValueError, TypeError, AttributeError):
+        return GoozaliDetail("unverified_identity")
+    if not 0 < timeout <= 60:
+        raise ValueError("Invalid bounded Goozali detail request")
+    key = os.getenv("GOOZALI_API_KEY", "")
+    if (not key.startswith("gzj_") or not 5 <= len(key) <= 512
+            or any(ch.isspace() or not 33 <= ord(ch) <= 126 for ch in key)):
+        return GoozaliDetail("missing_or_invalid_key")
+    calls = None
+    stop = None
+    retry = None
+    url = ENDPOINT + "/" + hint.provider_id
+    try:
+        payload, headers = transport(url, key, timeout)
+        calls, daily = _budget(headers)
+        remaining = (_header_number(headers, "X-RateLimit-Remaining")
+                     if headers.get("X-RateLimit-Remaining") is not None else None)
+        stop = ("quota_exhausted" if calls >= daily else
+                "minute_budget_exhausted" if remaining == 0 else None)
+        retry = _retry_after(headers)
+        if not isinstance(payload, dict) or type(payload.get("degraded")) is not bool:
+            raise _ProtocolError()
+        if payload["degraded"]:
+            return GoozaliDetail("degraded", calls_today=calls, retry_after_seconds=retry,
+                                 stop_after_snapshot=stop)
+        row = payload.get("job")
+        name = _company_name(row, hint.company)
+        full = _hint(row, name)
+        if full is None:
+            return GoozaliDetail("closed", calls_today=calls, stop_after_snapshot=stop,
+                                 retry_after_seconds=retry)
+        new_identity = trusted_provider_job_identity(full.company, full.apply_url)
+        if (full.provider_id != hint.provider_id or full.title != hint.title or full.city != hint.city
+                or new_identity is None or new_identity.key != identity.key
+                or full.posted_on_goozali or full.seniority_conflict):
+            return GoozaliDetail("identity_or_claim_changed", calls_today=calls,
+                                 stop_after_snapshot=stop, retry_after_seconds=retry)
+        if (hint.experience_min is not None and full.experience_min != hint.experience_min
+                or hint.employment_type and full.employment_type != hint.employment_type):
+            # A detail response's structured metadata may not silently erase
+            # contradictory list evidence. Hold and retry on a later snapshot.
+            return GoozaliDetail("identity_or_claim_changed", calls_today=calls,
+                                 stop_after_snapshot=stop, retry_after_seconds=retry)
+        # The list fields are opening words only. Require the documented
+        # original full description and retain its complete text for the gate.
+        _text(row.get("description"), 60000)
+        # Preserve original paragraph boundaries for explicit hours headers.
+        full = replace(full, about_role=row["description"].strip(),
+                       requirements=(row.get("requirements") or "").strip(), detail_confirmed=True)
+        return GoozaliDetail("complete", full, calls, retry, stop)
+    except HTTPError as error:
+        state = {401: "invalid_key", 402: "plus_required", 404: "not_found",
+                 429: "rate_limited"}.get(error.code,
+                                         "unavailable" if 500 <= error.code < 600 else "http_error")
+        retry = _retry_after(error.headers)
+        error.close()
+        return GoozaliDetail(state, calls_today=calls, retry_after_seconds=retry)
+    except _SnapshotError as error:
+        return GoozaliDetail(error.state, calls_today=calls, retry_after_seconds=retry,
+                             stop_after_snapshot=stop)
+    except (URLError, TimeoutError, OSError, _ProtocolError, ValueError):
+        return GoozaliDetail("invalid_or_unavailable", calls_today=calls,
+                             retry_after_seconds=retry, stop_after_snapshot=stop)

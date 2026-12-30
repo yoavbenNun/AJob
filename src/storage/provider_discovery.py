@@ -104,7 +104,7 @@ def _store_hint(store, slot, hint, identity, profile, observed_at, *, write=True
 
 def _claim(hint):
     return (hint.company, hint.title, hint.city, hint.about_role, hint.requirements,
-            hint.employment_type, hint.experience_min, hint.posted_on_goozali, hint.seniority_conflict)
+            hint.employment_type, hint.experience_min, hint.posted_on_goozali, hint.seniority_conflict, hint.detail_confirmed)
 
 
 def ingest_provider_company(store, slot, batch, profile, observed_at, *, write=True, cancelled=lambda: False):

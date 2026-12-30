@@ -151,6 +151,8 @@ def compose_scan_summary(
         coverage_detail += (f"Goozali discovery (separate, not direct employer coverage): "
                             f'{provider["completed"]}/{provider["expected"]} company lookups complete; '
                             f'{provider["provider_candidates"]} listings; '
+                            f'{provider["counts"].get("detail_complete", 0)}/'
+                            f'{provider["counts"].get("detail_candidates", 0)} full details confirmed; '
                             f'{provider["counts"].get("inserted", 0)} new possible roles. '
                             f'Provider status: {provider["state"]}.\n')
     if profile_unavailable:

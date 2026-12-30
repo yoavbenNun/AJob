@@ -14,7 +14,7 @@ from src.matching.stage_a_decisions import MISSING_DETAIL, PROVIDER_ONLY_SOURCE
 from src.storage.provider_quota import ProviderLedger, provider_report_for_slot
 from src.storage.window_store import WindowStore, LeaseLost
 from test_postgres_scan_integration import cluster, repository, ScopedRepository
-from test_goozali_scheduled import Clock, HINT, DIRECT_URL, claim, finish, ingest, run, packet, fetch_row
+from test_goozali_scheduled import Clock, HINT, DIRECT_URL, claim, finish, ingest, run, packet, fetch_row, detail_packet
 
 
 @pytest.fixture
@@ -60,9 +60,10 @@ def test_postgres_restricted_provider_window_and_idempotent_outbox(restricted_pr
     try:
         store.seed_windows()
         slot, run_id = claim(store)
-        data = run(store, run_id, slot, clock, lambda *args: packet([fetch_row(HINT)]))
-        assert data["state"] == "complete" and data["counts"] == {"inserted": 1}
-        assert data["pass_calls"] == 1
+        data = run(store, run_id, slot, clock, lambda url, *_: detail_packet()
+                   if url.endswith(HINT.provider_id) else packet([fetch_row(HINT)]))
+        assert data["state"] == "complete" and data["counts"]["inserted"] == 1 and data["counts"]["detail_complete"] == 1
+        assert data["pass_calls"] == 2
         assert ingest(store, slot) == {"duplicate": 1}
         saved, = restricted_provider.list_all()
         assert (saved.stage_a_classification, saved.stage_a_reason) == MISSING_DETAIL

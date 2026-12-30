@@ -1,5 +1,6 @@
 """Bounded, feature-off scheduled provider pass, after the ordinary scanner."""
 from collections import Counter
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import multiprocessing
 import os
@@ -7,12 +8,13 @@ import time
 from urllib.error import HTTPError
 
 from src.matching.stage_a_decisions import enabled as stage_a_enabled
-from src.notifications.goozali import FLAG, _read, fetch_goozali
+from src.matching.goozali_provider_review import provider_detail_worthy
+from src.notifications.goozali import FLAG, _read, fetch_goozali, fetch_goozali_detail
 from src.notifications.goozali_scope import PROVIDER_SCOPE
-from src.notifications.provider_job_identity import PRIORITY_WORKDAY_COMPANIES, canonical_provider_company
+from src.notifications.provider_job_identity import PRIORITY_WORKDAY_COMPANIES, canonical_provider_company, trusted_provider_job_identity
 from src.resume.safe_profile import load_safe_profile_json
 from src.scrapers.budgeted_scan import stop_worker
-from src.storage.provider_discovery import ingest_provider_company
+from src.storage.provider_discovery import ingest_provider_company, _claim
 from src.storage.provider_quota import ProviderLedger, ProviderStop
 
 MAX_PASS_SECONDS = 300
@@ -81,6 +83,72 @@ def _ordered_scope():
     if len(set(canonicals)) != len(names) or None in canonicals:
         raise ValueError("Provider scope has conflicting canonical employer identities")
     return tuple(sorted(names, key=lambda label: canonical_provider_company(label) not in PRIORITY_WORKDAY_COMPANIES))
+
+
+_STOP_STATES = {"missing_or_invalid_key", "invalid_key", "plus_required", "disabled",
+                "rate_limited", "minute_budget_exhausted", "quota_exhausted", "unavailable",
+                "invalid_or_unavailable", "missing_scope", "outside_scope"}
+
+
+def _apply_cooldown(ledger, stop, retry):
+    if stop == "quota_exhausted":
+        now = ledger.store.clock().astimezone(timezone.utc)
+        reset = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        ledger.cooldown(int((reset - now).total_seconds()) + 1)
+    elif stop in {"rate_limited", "minute_budget_exhausted", "unavailable"}:
+        ledger.cooldown(retry)
+
+
+def enrich_company_snapshot(batch, *, transport, can_call, stopping, stop=None):
+    """Never persist list snippets; enrich only stable in-scope student identities.
+
+    Return validated full detail hints, counts and optional account-wide stop.
+    If a listing carries conflicting versions of the same official identity,
+    do not choose one claim just because it qualifies.
+    """
+    counts = Counter()
+    chosen = {}
+    conflicts = set()
+    for hint in batch.hints:
+        identity = trusted_provider_job_identity(hint.company, hint.apply_url)
+        if identity is None:
+            counts["unverified_identity"] += 1
+            continue
+        existing = chosen.get(identity.key)
+        if existing is not None and _claim(existing) != _claim(hint):
+            conflicts.add(identity.key)
+        elif existing is not None:
+            counts["duplicate_provider_claim"] += 1
+        else:
+            chosen[identity.key] = hint
+    counts["conflicting_claims"] += len(conflicts)
+    eligible = [hint for key, hint in chosen.items() if key not in conflicts
+                and provider_detail_worthy(hint, resolve_identity=trusted_provider_job_identity)]
+    counts["detail_candidates"] += len(eligible)
+    counts["prefilter_excluded"] += len(chosen) - len(conflicts) - len(eligible)
+    enriched = []
+    for index, hint in enumerate(eligible):
+        if stop or stopping() or not can_call():
+            counts["detail_deferred"] += len(eligible) - index
+            break
+        try:
+            result = fetch_goozali_detail(hint, transport=transport)
+        except ProviderStop as error:
+            stop = str(error)
+            counts["detail_deferred"] += len(eligible) - index
+            break
+        counts["detail_requests"] += 1
+        if result.state == "complete":
+            enriched.append(result.hint)
+            counts["detail_complete"] += 1
+        else:
+            counts["detail_" + result.state] += 1
+        reason = result.stop_after_snapshot or result.state
+        if reason in _STOP_STATES:
+            stop = reason
+            counts["detail_deferred"] += len(eligible) - index - 1
+            return replace(batch, hints=tuple(enriched)), {k: v for k, v in counts.items() if v}, stop, result.retry_after_seconds
+    return replace(batch, hints=tuple(enriched)), {k: v for k, v in counts.items() if v}, stop, None
 
 
 def run_provider_window(store, run_id, slot, *, seconds, cancelled,
@@ -152,27 +220,32 @@ def run_provider_window(store, run_id, slot, *, seconds, cancelled,
             ledger.company_result(company, str(error), 0, {})
             return ledger.finish("partial_" + str(error))
         stop_reason = batch.stop_after_snapshot or batch.state
-        if stop_reason == "quota_exhausted":
-            # Advertised daily cap can be below the subscribed limit. Hold
-            # until the UTC reset even if the local 450-call budget remains.
-            now = store.clock().astimezone(timezone.utc)
-            reset = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-            ledger.cooldown(int((reset - now).total_seconds()) + 1)
-        if stop_reason in {"rate_limited", "minute_budget_exhausted", "unavailable"}:
-            # The API's documented Retry-After is seconds. Persist across
-            # subsequent windows; never retry in this pass.
-            ledger.cooldown(batch.retry_after_seconds)
+        _apply_cooldown(ledger, stop_reason, batch.retry_after_seconds)
         if batch.state == "complete":
-            counts = ingest_provider_company(store, slot, batch, profile, store.clock(), cancelled=stopping)
+            # Reserve at least one listing call per unvisited employer. Every
+            # detail request reuses the same durable lease/quota transport.
+            remaining_companies = len(scope) - index - 1
+            detailed, detail_counts, detail_stop, detail_retry = enrich_company_snapshot(
+                batch, transport=bounded, stopping=stopping,
+                can_call=lambda: ledger.remaining_calls() > remaining_companies,
+                stop=batch.stop_after_snapshot)
+            counts = Counter(detail_counts)
+            counts.update(ingest_provider_company(store, slot, detailed, profile, store.clock(), cancelled=stopping))
             state = "incomplete_ingestion" if counts.get("deferred") else "complete"
-            ledger.company_result(company, state, len(batch.hints), counts)
+            ledger.company_result(company, state, len(batch.hints), dict(counts))
+            if detail_stop:
+                _apply_cooldown(ledger, detail_stop, detail_retry)
+                # Even a complete listing snapshot is not a completed
+                # enrichment pass when eligible details were deferred.
+                return ledger.finish("partial_" + detail_stop)
         else:
             ledger.company_result(company, batch.state, 0, {})
-        if batch.stop_after_snapshot:
-            return ledger.finish("complete" if ledger.state["completed"] == len(scope)
-                                 else "partial_" + batch.stop_after_snapshot)
-        if batch.state in {"missing_or_invalid_key", "invalid_key", "plus_required", "disabled",
-                           "rate_limited", "minute_budget_exhausted", "quota_exhausted", "unavailable",
-                           "invalid_or_unavailable", "missing_scope", "outside_scope"}:
+        if batch.state in _STOP_STATES:
             return ledger.finish("partial_" + batch.state)
+    counts = ledger.state["counts"]
+    incomplete_details = any(name.startswith("detail_") and name not in {
+        "detail_candidates", "detail_requests", "detail_complete", "detail_closed", "detail_not_found",
+        "detail_identity_or_claim_changed"} and amount for name, amount in counts.items())
+    if ledger.state["completed"] == len(scope) and incomplete_details:
+        return ledger.finish("partial_enrichment")
     return ledger.finish("complete" if ledger.state["completed"] == len(scope) else "partial")

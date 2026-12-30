@@ -146,7 +146,7 @@ def stored(job):
 
 def reason(job):
     if job.source == PROVIDER_ONLY_SOURCE and stored(job) == MISSING_DETAIL:
-        return "Goozali listing; confirm employer details and student eligibility."
+        return "Goozali listing; confirm employer details, work hours and student eligibility."
     if (stored(job) == MISSING_DETAIL and not job.description and not job.requirements
             and apple_formal_student_listing(job)):
         return "Official student listing; full details could not be verified. Confirm eligibility and requirements."
