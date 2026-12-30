@@ -799,7 +799,14 @@ def create_app(
             raise HTTPException(status_code=403, detail='Invalid form token')
         _get_job_or_404(repository, job_id)
         try:
-            note = notes_repository.save(job_id, form.get('note', ''))
+            if "expected_note" in form and not cloud_services:
+                note = notes_repository.save_if_current(job_id, form.get("note", ""), form.get("expected_note"))
+                if note is None:
+                    raise HTTPException(status_code=409, detail="This note changed on another device. Keep your draft and refresh.")
+            else:
+                note = notes_repository.save(job_id, form.get('note', ''))
+        except HTTPException:
+            raise
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from None
         except Exception:

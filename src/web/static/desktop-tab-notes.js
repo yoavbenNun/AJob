@@ -63,12 +63,18 @@ document.querySelectorAll('.personal-note').forEach((root) => {
     event.preventDefault();
     if (note.busy) return;
     const body = new URLSearchParams(new FormData(form));
+    body.set("expected_note", note.saved);
     document.dispatchEvent(new CustomEvent('ajob:cache-write',{detail:'start'}));
     note.busy = true;
     save.disabled = cancel.disabled = trigger.disabled = text.disabled = true;
     error.hidden = true;
     try {
       const response = await fetch(form.action, { method: 'POST', body, credentials: 'same-origin' });
+      if (response.status === 409) {
+        error.textContent = "This note changed on another device. Your draft is preserved; copy it before refreshing.";
+        error.hidden = false;
+        return;
+      }
       if (!response.ok) throw new Error('save-failed');
       const result = await response.json();
       if (typeof result.note !== 'string') throw new Error('invalid-response');

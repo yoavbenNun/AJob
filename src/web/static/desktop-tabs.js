@@ -44,6 +44,7 @@
   function invalidate() {
     epoch++;
     snapshot = null; revision = null; newestAt = 0;
+    delete container.dataset.batchReady;
     controller?.abort();
     controller = null;
     clearTimeout(refreshTimer);
@@ -71,11 +72,12 @@
         Number.isSafeInteger(data.views[v].count) && data.views[v].count >= 0) ||
         !views.filter(v => v !== "all").every(v => Number.isSafeInteger(data.stats?.[v]))) throw Error("invalid batch");
       snapshot = data; revision = r.headers.get("etag"); newestAt = performance.now();
+      container.dataset.batchReady = "true";
       // On the first batch (or after a write), avoid resetting the active card
       // immediately unless safe; a later refresh still sees any changed markup.
       if (idle() && (rendered !== data.views[displayed].html)) render(data, displayed);
     } catch (_) {
-      if (version === epoch) { snapshot = null; revision = null; newestAt = 0; }
+      if (version === epoch) { snapshot = null; revision = null; newestAt = 0; delete container.dataset.batchReady; }
     } finally {
       clearTimeout(timeout);
       if (controller === c) controller = null;
@@ -123,4 +125,3 @@
   requestAnimationFrame(() => requestAnimationFrame(() => { void refresh(); }));
   setInterval(refresh,15000);
 })();
-

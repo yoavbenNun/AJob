@@ -593,5 +593,3 @@ form[data-pending="true"] button.is-busy { pointer-events: none; }
 .desktop-reason-menu summary { cursor: pointer; font-size: .8rem; }
 .desktop-reason-options { display: flex; gap: .28rem; flex-wrap: wrap; margin-top: .5rem; }
 .desktop-reason-options button { font-size: .78rem; }
-
-.desktop-tab-results { display: contents; }
