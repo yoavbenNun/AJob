@@ -1,0 +1,178 @@
+"""Synthetic input only; no provider, employer, candidate, or database calls."""
+from dataclasses import dataclass, replace
+from types import SimpleNamespace
+
+import pytest
+
+from scripts.stage0_benchmark import PROFILE
+from src.matching.goozali_provider_review import decide_provider_review
+from src.matching.stage_a_decisions import MISSING_DETAIL, PROVIDER_ONLY_SOURCE, decide, reason, stored
+from src.models import JobPosting
+
+
+URL = "https://example.test/jobs/synthetic-123"
+MARVELL_URL = "https://marvell.wd1.myworkdayjobs.com/en-US/marvellcareers/job/Petah-Tikva/AI-engineer-intern_9990001"
+
+
+@dataclass(frozen=True)
+class Evidence:
+    provider_id: str = "synthetic-id"
+    company: str = "Example"
+    title: str = "Software Engineer Intern"
+    city: str = "Haifa, Israel"
+    apply_url: str = URL
+    about_role: str = "Develop Python software and test algorithms for an internal engineering project."
+    requirements: str = "Currently pursuing a B.Sc. in Computer Science or Software Engineering. Python and Git. 20 hours per week."
+    employment_type: str = "Part time"
+    experience_min: int | None = 0
+    posted_on_goozali: bool = False
+
+
+def resolver(company, url):
+    """Synthetic curated identity binding; production passes the real registry."""
+    if (company, url) in {("Example", URL), ("Marvell Technology", MARVELL_URL)}:
+        return SimpleNamespace(
+            company="Marvell" if company == "Marvell Technology" else company,
+            namespace="synthetic-ats",
+            requisition_id="9990001" if url == MARVELL_URL else "synthetic-123",
+            canonical_url=url,
+        )
+    return None
+
+
+def job_for(evidence):
+    receipt=resolver(evidence.company, evidence.apply_url)
+    return JobPosting(evidence.title, receipt.company if receipt else evidence.company,
+                      evidence.city, evidence.apply_url, evidence.about_role,
+                      evidence.requirements, source=PROVIDER_ONLY_SOURCE)
+
+
+def run(evidence, *, job=None, profile=PROFILE, resolve_identity=resolver):
+    return decide_provider_review(job if job is not None else job_for(evidence), profile,
+                                  evidence, resolve_identity=resolve_identity)
+
+
+def test_verified_canonical_fit_downgraded_and_never_mutates():
+    evidence=Evidence()
+    job=job_for(evidence)
+    before=replace(job)
+    assert decide(replace(job, source=""), PROFILE)==("relevant", "verified_student")
+    assert run(evidence, job=job)==MISSING_DETAIL
+    assert job==before
+    assert decide(job,PROFILE)==("excluded","not_reviewable_student")
+    assert reason(replace(job,stage_a_classification=MISSING_DETAIL[0],stage_a_reason=MISSING_DETAIL[1])) == (
+        "Goozali listing; confirm employer details and student eligibility."
+    )
+    assert stored(replace(job,stage_a_classification="relevant",stage_a_reason="verified_student"))==(None,None)
+    assert reason(replace(job,source="",stage_a_classification=MISSING_DETAIL[0],stage_a_reason=MISSING_DETAIL[1])) != reason(
+        replace(job,stage_a_classification=MISSING_DETAIL[0],stage_a_reason=MISSING_DETAIL[1]))
+
+
+def test_marvell_synthetic_workday_role_identity_and_details_not_verified():
+    evidence=Evidence(company="Marvell Technology",apply_url=MARVELL_URL,
+                      title="AI Engineer Intern",city="Petah Tikva, Israel",
+                      about_role="Develop machine learning pipelines in Python and test software.",
+                      requirements="Currently pursuing a B.Sc. in Computer Science or Software Engineering. Python and Git. Familiarity with machine learning is preferred.",
+                      employment_type="")
+    assert run(evidence)==MISSING_DETAIL
+    # Exact public Workday-style URL alone is not student/degree evidence.
+    listing=replace(evidence,about_role="",requirements="")
+    assert run(listing)[0]=="excluded"
+
+
+def test_specific_canonical_listing_only_rule_may_remain_possible():
+    evidence=Evidence(title="Software Engineering Student",about_role="",requirements="",employment_type="")
+    assert decide(replace(job_for(evidence),source=""),PROFILE)==MISSING_DETAIL
+    assert run(evidence)==MISSING_DETAIL
+
+
+@pytest.mark.parametrize("changes", [
+    {"title":"Intern"},
+    {"title":"Student"},
+    {"title":"Engineer Intern"},
+    {"title":"Software Developer"},
+    {"title":"Staff Software Engineer Intern"},
+    {"title":"Principal Software Engineer Intern"},
+    {"title":"Software Engineering Team Leader Student"},
+    {"title":"Sales Intern"},
+    {"title":"AI Engineer Intern","about_role":"Develop AI tooling.","requirements":""},
+    {"city":"Jerusalem, Israel"},
+    {"city":"\u05d9\u05e8\u05d5\u05e9\u05dc\u05d9\u05dd"},
+    {"city":"Galway, Ireland"},
+    {"city":"Haifa, Israel / London, United Kingdom"},
+    {"city":"Haifa, Israel; Jerusalem, Israel"},
+    {"city":"Remote"},
+    {"city":"Anywhere"},
+    {"city":"Unknown"},
+    {"city":"Israel"},
+    {"city":"Berlin, Israel"},
+    {"city":"Haifa, Israel, Berlin"},
+    {"about_role":"Location: London, UK. Develop Python software."},
+    {"requirements":"Currently pursuing a B.Sc. in Computer Science. Job location: Jerusalem, Israel."},
+    {"employment_type":"Full-time"},
+    {"employment_type":"FULLTIME"},
+    {"employment_type":"Full time / Part time"},
+    {"employment_type":"\u05de\u05e9\u05e8\u05d4 \u05de\u05dc\u05d0\u05d4"},
+    {"about_role":"Full-time internship. Develop Python software."},
+    {"requirements":"Currently pursuing a B.Sc. in Computer Science. 40 hours per week."},
+    {"requirements":"Currently pursuing a B.Sc. in Computer Science. Minimum 2 years of professional work experience."},
+    {"requirements":"Must be enrolled in a Master's degree in Computer Science."},
+    {"requirements":"Currently pursuing a B.Sc. in Computer Science. Graduates only."},
+    {"requirements":"Currently pursuing a B.Sc. in Computer Science. Not open to current students."},
+    {"about_role":"Access denied","requirements":""},
+    {"requirements":"Access denied","about_role":""},
+    {"experience_min":1},
+    {"experience_min":True},
+    {"experience_min":-1},
+    {"experience_min":"0"},
+    {"posted_on_goozali":True},
+    {"posted_on_goozali":None},
+    {"provider_id":""},
+    {"company":"Unknown"},
+    {"apply_url":"https://evil.example/jobs/synthetic-123"},
+])
+def test_exclusions(changes):
+    evidence=replace(Evidence(),**changes)
+    assert run(evidence)[0]=="excluded"
+
+
+@pytest.mark.parametrize("updates", [
+    {"title":"Software Engineer Intern edited"},
+    {"location":"Tel Aviv"},
+    {"description":"Injected detail"},
+    {"requirements":"Injected qualification"},
+    {"company":"Wrong Employer"},
+    {"job_url":"https://example.test/jobs/other-id"},
+    {"source":"Jobs data: Goozali"},
+    {"status":"applied"},
+])
+def test_reject_tampered_normalized_fields(updates):
+    evidence=Evidence()
+    assert run(evidence,job=replace(job_for(evidence),**updates))[0]=="excluded"
+
+
+@pytest.mark.parametrize("bad", [
+    None, True, {},
+    SimpleNamespace(company="Example",namespace="",requisition_id="id",canonical_url=URL),
+    SimpleNamespace(company="Example",namespace="ats",requisition_id="",canonical_url=URL),
+])
+def test_identity_not_a_provider_assertion(bad):
+    evidence=Evidence()
+    assert run(evidence,resolve_identity=lambda company,url:bad)[0]=="excluded"
+
+
+def test_wrong_user_profile_and_mandatory_degree_conflict():
+    professional=replace(PROFILE,education="B.Sc. in Software Engineering, graduated.",summary="")
+    assert run(Evidence(),profile=professional)==("excluded","candidate_ineligible")
+    assert run(Evidence(requirements="Currently pursuing a PhD in Computer Science."))[0]=="excluded"
+
+
+def test_resolver_receives_original_claim_and_job_is_bound_to_canonical_url():
+    evidence=replace(Evidence(),apply_url=URL+"?utm_source=provider")
+    calls=[]
+    def resolve(company,url):
+        calls.append((company,url))
+        return SimpleNamespace(company="Example",namespace="synthetic",requisition_id="synthetic-123",canonical_url=URL)
+    job=replace(job_for(evidence),job_url=URL)
+    assert run(evidence,job=job,resolve_identity=resolve)==MISSING_DETAIL
+    assert calls==[("Example", evidence.apply_url)]
