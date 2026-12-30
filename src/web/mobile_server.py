@@ -1,6 +1,7 @@
 """Run the dedicated local receiver for the private Tailscale Serve view."""
 
 import os
+import re
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -37,6 +38,35 @@ def configured_profile():
     return load_safe_profile_json(value).to_resume_profile() if value else None
 
 
+def _legacy_views_path(module_file, desktop, *, shared_postgres=False):
+    """Resolve only the existing private sidecar belonging to this installed runtime.
+
+    The old mobile staging layout embeds code one level below the stage. The
+    current launcher instead uses a versioned release and its desktop root.
+    Never infer a sidecar from an arbitrary checkout or another desktop root.
+    """
+    try:
+        module = Path(module_file).resolve()
+        stage = module.parents[3]
+        runtime = stage.parent
+        if runtime.name != ".local-runtime" or module.parts[-3:] != ("src", "web", "mobile_server.py"):
+            return None
+        if stage.name == "private-mobile-stage-v1":
+            # Preserve standalone legacy-stage behavior.
+            views = stage / "manual-job-views.json"
+        elif (stage.name == "releases" and re.fullmatch(r"[0-9a-f]{40}", module.parents[2].name)
+              and shared_postgres and desktop is not None and desktop.is_absolute()
+              and desktop.resolve(strict=True) == runtime.parent):
+            views = runtime / "private-mobile-stage-v1" / "manual-job-views.json"
+        else:
+            return None
+        # A missing file or a link redirecting outside its expected location
+        # must not be used. ManualViews still validates the bounded JSON payload.
+        return views if views.resolve(strict=True) == views and views.is_file() else None
+    except (OSError, RuntimeError, IndexError, ValueError):
+        return None
+
+
 def main() -> int:
     try:
         access = MobileAccess(os.environ.get("AJOB_MOBILE_HOST", ""), os.environ.get("AJOB_MOBILE_USER", ""))
@@ -51,13 +81,13 @@ def main() -> int:
     stage = Path(__file__).resolve().parents[3]
     runtime = stage.parent
     installed = runtime.name == ".local-runtime" and stage.name == "private-mobile-stage-v1"
-    views = stage / "manual-job-views.json" if installed else None
     value = os.environ.get("AJOB_MOBILE_DESKTOP_ROOT", "")
     desktop = Path(value) if value else runtime.parent if installed else None
     # Sharing numeric job IDs is valid only with the same PostgreSQL job store.
     shared = (desktop / "data" / "desktop_job_triage.db"
               if desktop and desktop.is_absolute() and (desktop / "data").is_dir()
               and os.environ.get("AJOB_MOBILE_DATABASE_URL") else None)
+    views = _legacy_views_path(__file__, desktop, shared_postgres=shared is not None)
     notes = shared.with_name("personal_notes.db") if shared else None
     status_writer = jobs.postgres_status_writer()
     real_apply = None
