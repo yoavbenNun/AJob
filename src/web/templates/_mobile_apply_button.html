@@ -1,6 +1,6 @@
 {% if mobile_apply_workflow.manual_only %}
 {% if job.status in ('new','reviewed') %}
-<button type="button" class="primary-button mobile-apply-open" data-manual-start data-job-id="{{ job.id }}" data-expected-status="{{ job.status }}" data-csrf="{{ mobile_apply_tokens[job.id] }}" data-view="mobile" disabled{% if mobile_apply_workflow.can_apply(job) %} data-manual-ready{% else %} title="Apply temporarily unavailable. Reload to check."{% endif %}>{% if card_apply|default(false) %}<svg class="card-action-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9m-4-4 4 4-4 4"/></svg>{% endif %}Apply</button>
+<button type="button" class="primary-button mobile-apply-open" data-manual-start data-job-id="{{ job.id }}" data-expected-status="{{ job.status }}" data-csrf="{{ mobile_apply_tokens[job.id] }}" data-view="mobile" disabled{% if mobile_apply_workflow.can_apply(job) %} data-manual-ready{% else %} title="Apply temporarily unavailable. Reload to check."{% endif %}>Apply</button>
 <span class="manual-circle-notice" data-manual-start-notice role="status"></span>
 {% endif %}
 {% else %}

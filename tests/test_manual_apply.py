@@ -361,7 +361,7 @@ def test_mobile_card_controls_and_bottom_actions(setup,tmp_path,width,height,sch
             # gradient or heavy visible border in either theme.
             for control in (button,dismiss):
                 assert control.evaluate("el=>{const c=getComputedStyle(el);return c.backgroundColor!=='rgba(0, 0, 0, 0)' && c.backgroundImage==='none' && c.borderTopWidth==='0px' && parseFloat(c.borderTopLeftRadius)>=20;}")
-                expect(control.locator('.card-action-icon')).to_have_attribute("aria-hidden","true")
+                expect(control.locator("svg")).to_have_count(0)
             expect(button).to_have_accessible_name("Apply")
             expect(dismiss).to_have_accessible_name(f"Dismiss {title}")
             title_link=card.locator(".job-detail-trigger")

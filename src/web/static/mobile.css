@@ -573,7 +573,6 @@ input[type="submit"]:is(:active, [data-press-feedback]):not(:focus-visible) { ou
   padding:.42rem .68rem; border:0; border-radius:999px; box-shadow:none;
   font-size:.84rem; font-weight:700; line-height:1.2; cursor:pointer;
 }
-.card-action-icon { flex:none; pointer-events:none; }
 .card-bottom-actions .primary-button.mobile-apply-open {
   color:#24664c; color:light-dark(#24664c,#b3dfc1);
   background:color-mix(in srgb,currentColor 10%,transparent);
