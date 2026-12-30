@@ -1,7 +1,8 @@
 {% extends "mobile_base.html" %}
 {% block title %}{{ job.title }} · AJob{% endblock %}
 {% block content %}
-<a class="back-link" href="/?view=all"><span aria-hidden="true">‹</span> All Discoveries</a>
+{% set back_view = stage if shared_triage and stage in stage_labels else "all" %}
+<a class="back-link" href="/?view={{ back_view }}"><span aria-hidden="true">‹</span> {{ stage_labels.get(back_view, "All Discoveries") }}</a>
   {% if status_enabled %}
   <div class="detail-status-strip">
       <form class="detail-status{% if shared_triage %} detail-status--buttons{% endif %}" method="post" action="/jobs/{{ job.id }}/status">
