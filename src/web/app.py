@@ -7,7 +7,7 @@ repository factory and matching remains in its existing domain service.
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 import hashlib
@@ -23,7 +23,7 @@ from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Query, Request, status
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -414,11 +414,33 @@ def create_app(
             return None
 
     app.state.desktop_apply_preview = desktop_apply_preview
+    def check_cached_view(job, expected_view):
+        if expected_view not in {"", "relevant", "possible", "reviewed", "applied"}:
+            raise HTTPException(status_code=400, detail="Invalid expected dashboard view")
+        if (detail_stage(job) or "") != expected_view:
+            raise HTTPException(status_code=409, detail="This job changed views. Refresh and try again.")
+
+    def perform_cached_apply(job_id, action, fields):
+        # Both desktop and shared mobile triage writes acquire this SQLite
+        # reservation before changing the manual bucket/canonical status.
+        from src.applications.shared_apply import Conflict
+        with dismissal_lock, closing(triage_connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            job = _get_job_or_404(repository, job_id)
+            try:
+                check_cached_view(job, fields.pop("expected_view"))
+            except HTTPException as error:
+                raise Conflict("This job changed views. Refresh and try again.") from error
+            return real_apply.perform(job_id, action, fields)
+
     app.state.real_apply = real_apply
     app.state.desktop_apply_workflow = real_apply or desktop_apply_preview
     if real_apply is not None:
         from src.web.real_apply import routes as real_routes
-        app.router.routes.extend(real_routes(real_apply, origin="http://127.0.0.1:8001", token=lambda job_id, expected: csrf_token))
+        app.router.routes.extend(real_routes(
+            real_apply, origin="http://127.0.0.1:8001", token=lambda job_id, expected: csrf_token,
+            desktop_guard=perform_cached_apply if triage_enabled and getattr(real_apply, "manual_only", False) else None,
+        ))
 
     def legacy_write(job_id, target, expected_status=None):
         if real_apply is None:
@@ -452,6 +474,7 @@ def create_app(
         resume_error: str = "",
         email_updated: int | None = None,
         email_error: str = "",
+        desktop_batch: bool = False,
     ):
         selected_statuses = tuple(dict.fromkeys(
             "ignored" if value == "dismissed" else value
@@ -465,6 +488,15 @@ def create_app(
             raise HTTPException(status_code=400, detail="Unknown relevance filter")
         if location_scope not in {"all", "israel", "review"}:
             raise HTTPException(status_code=400, detail="Unknown location filter")
+
+        desktop_cache = (
+            triage_enabled and not cloud_services and not desktop_apply_preview
+            and (strict_student or stage_a_enabled())
+            and (real_apply is None or getattr(real_apply, "manual_only", False))
+            and location_scope == "israel" and not selected_statuses and not company and not query
+        )
+        if desktop_batch and not desktop_cache:
+            raise HTTPException(status_code=400, detail="Batch unavailable for this view")
 
         all_jobs = repository.list_all()
         configured_companies = load_companies(company_config)
@@ -601,9 +633,18 @@ def create_app(
                 for job in visible_pool
             }
             active = [job for job in visible_pool if job.status not in {"ignored", "rejected"}]
-            jobs = [job for job in _filter_jobs(
+            filtered = _filter_jobs(
                 active, status_filter=selected_statuses, company=company, query=query, relevance="all",
-            ) if buckets[job.id] == (None if relevance == "all" else relevance)]
+            )
+            jobs = [job for job in filtered
+                    if buckets[job.id] == (None if relevance == "all" else relevance)]
+            if desktop_batch:
+                jobs_by_view = {
+                    view: [job for job in filtered if buckets[job.id] == (None if view == "all" else view)]
+                    for view in ("relevant", "possible", "reviewed", "applied", "all")
+                }
+                # The five views are disjoint. Score each visible job at most once.
+                jobs = [job for group in jobs_by_view.values() for job in group]
         elif relevance == 'possible':
             jobs = [job for job in visible_candidates if job.id in job_matches
                     and job_matches[job.id].eligibility_status == 'potentially_eligible'
@@ -655,10 +696,9 @@ def create_app(
             "disabled": "Resume updates require RESUME_DIRECTORY.",
             "invalid": "The resume could not be saved. Choose a valid PDF or DOCX up to 10 MB.",
         }
-        return templates.TemplateResponse(
-            request,
-            "dashboard.html",
-            {
+        context = {
+                "request": request,
+                "desktop_cache": desktop_cache,
                 "jobs": jobs,
                 "personal_notes": notes_repository.for_jobs(job.id for job in jobs),
                 "companies": companies,
@@ -666,7 +706,7 @@ def create_app(
                 "paused_companies": paused_companies,
                 "source_health": load_source_health(source_health_path, enabled_sources=scanned_companies,
                                                    postgres=source_health_postgres)
-                if not cloud_services else None,
+                if not cloud_services and not desktop_batch else None,
                 "statuses": JOB_STATUSES,
                 "selected_status": "all" if not selected_statuses else selected_statuses[0],
                 "selected_statuses": selected_statuses,
@@ -705,8 +745,32 @@ def create_app(
                 "email_update_enabled": notification_recipient_updater is not None,
                 "email_updated": email_updated,
                 "email_error": email_error,
-            },
-        )
+        }
+        if desktop_batch:
+            fragment = templates.env.get_template("_desktop_tab_results.html")
+            views = {}
+            total_bytes = 0
+            for view, group in jobs_by_view.items():
+                if view == "all":
+                    group.sort(key=lambda job: job.id or 0, reverse=True)
+                else:
+                    group.sort(key=lambda job: (status_priority.get(job.status, 3), -(job.id or 0)))
+                html = fragment.render(context | {"jobs": group, "relevance": view,
+                                                  "focused_desktop": True})
+                total_bytes += len(html.encode("utf-8"))
+                # Bound memory/transfer; ordinary per-tab links remain usable.
+                if total_bytes > 4 * 1024 * 1024:
+                    raise HTTPException(status_code=413, detail="Batch exceeds safe size")
+                views[view] = {"html": html, "count": len(group)}
+            response = JSONResponse({"views": views, "stats": dashboard_stats},
+                                    headers={"Cache-Control": "private, no-store"})
+            # Conditional refreshes do not transfer unchanged private markup.
+            revision = '"' + hashlib.sha256(response.body).hexdigest() + '"'
+            response.headers["ETag"] = revision
+            if request.headers.get("if-none-match") == revision:
+                return Response(status_code=304, headers={"Cache-Control": "private, no-store", "ETag": revision})
+            return response
+        return templates.TemplateResponse(request, "dashboard.html", context)
 
     @app.post('/jobs/{job_id}/dismissal')
     async def change_dismissal(request: Request, job_id: int):
@@ -728,8 +792,22 @@ def create_app(
             return result
         # Serialize local history + cloud status changes; conditional updates also
         # protect against status edits by another dashboard process.
-        with dismissal_lock:
+        expected_values = form.getlist("expected_status")
+        expected_views = form.getlist("expected_view")
+        if expected_values and (len(expected_values) != 1 or expected_values[0] not in JOB_STATUSES):
+            raise HTTPException(status_code=400, detail="Invalid expected status")
+        if expected_views and (len(expected_views) != 1 or not expected_values or action != "dismiss" or not triage_enabled):
+            raise HTTPException(status_code=400, detail="Invalid expected view")
+        # Cache-aware dismissals reserve the same shared SQLite triage store as
+        # mobile view changes; legacy callers preserve their existing contract.
+        with dismissal_lock, closing(triage_connect()) if expected_views else nullcontext() as connection:
+            if expected_views:
+                connection.execute("BEGIN IMMEDIATE")
             job = _get_job_or_404(repository, job_id)
+            if expected_values and job.status != expected_values[0]:
+                raise HTTPException(status_code=409, detail="This job changed. Refresh and try again.")
+            if expected_views:
+                check_cached_view(job, expected_views[0])
             target = 'ignored'
             try:
                 if action == 'dismiss' and job.status != 'ignored':
@@ -757,7 +835,14 @@ def create_app(
             raise HTTPException(status_code=403, detail='Invalid form token')
         _get_job_or_404(repository, job_id)
         try:
-            note = notes_repository.save(job_id, form.get('note', ''))
+            if "expected_note" in form and not cloud_services:
+                note = notes_repository.save_if_current(job_id, form.get("note", ""), form.get("expected_note"))
+                if note is None:
+                    raise HTTPException(status_code=409, detail="This note changed on another device. Keep your draft and refresh.")
+            else:
+                note = notes_repository.save(job_id, form.get('note', ''))
+        except HTTPException:
+            raise
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from None
         except Exception:
@@ -1128,7 +1213,13 @@ def create_app(
                 raise HTTPException(status_code=400, detail="Missing current status")
             target = requested_status if requested_status in ("reviewed", "applied") else "new"
             with dismissal_lock, closing(triage_connect()) as connection, connection:
+                if "expected_view" in form:
+                    if len(form["expected_view"]) != 1:
+                        raise HTTPException(status_code=400, detail="Invalid expected view")
+                    connection.execute("BEGIN IMMEDIATE")
                 job = _get_job_or_404(repository, job_id)
+                if "expected_view" in form:
+                    check_cached_view(job, form["expected_view"][0])
                 if job.status != expected:
                     raise HTTPException(status_code=409, detail="This job changed. Refresh and try again.")
                 if target == "new":

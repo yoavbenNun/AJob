@@ -67,3 +67,6 @@
 .focused-ready .job-card__actions,.focused-ready .desktop-card-shortcuts {grid-row:5;}
 .focused-ready .focused-detail-body {grid-row:6;}
 .focused-row-stage:not([hidden]) {align-self:end;margin-top:.4rem;padding:.18rem .35rem;border-radius:5px;background:#e4f0eb;color:#244e43;font-size:.73rem;font-weight:700;white-space:nowrap;}
+
+.desktop-tab-results { display: contents; }
+.desktop-all-discoveries[hidden] { display: none !important; }
