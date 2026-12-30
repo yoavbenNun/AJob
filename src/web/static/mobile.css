@@ -521,7 +521,7 @@ input[type="submit"]:is(:active, [data-press-feedback]):not(:focus-visible) { ou
   }
 }
 
-/* Keep the existing center grip independent of the company row and full-width title. */
+/* A single compact company row keeps the grip centered and the title full-width. */
 .results--shared .card-company-row {
   display:flex; align-items:center; justify-content:space-between;
   min-width:0; gap:.4rem; direction:ltr;
@@ -530,6 +530,18 @@ input[type="submit"]:is(:active, [data-press-feedback]):not(:focus-visible) { ou
   display:block; min-width:0; flex:1; overflow-wrap:anywhere;
 }
 .results--shared .card-company-people { flex:0 0 44px; z-index:1; }
+.results--shared .card-company-row:has(.card-top-grip) {
+  display:grid; grid-template-columns:minmax(0,1fr) 44px minmax(0,1fr);
+  align-items:center; gap:.24rem;
+}
+.results--shared .card-company-row:has(.card-top-grip) .card-company-people {
+  width:44px; justify-self:end;
+}
+.results--shared .card-company-row:has(.card-top-grip) .job-company { line-height:1.25; }
+.results--shared .card-company-row .card-top-grip {
+  grid-column:auto; justify-self:center; width:44px; min-height:44px; margin:0;
+}
+
 .results--shared .job-chips { display:block; }
 .results--shared .job-badges { flex-wrap:wrap; }
 .results--shared .job-extra-chip { display:inline-flex; }

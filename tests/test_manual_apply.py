@@ -330,7 +330,7 @@ def test_mobile_card_controls_and_bottom_actions(setup,tmp_path,width,height,sch
     first=fixture.job_ids[0]
     title="Software Verification Intern"
     with closing(sqlite3.connect(fixture.database_path)) as db, db:
-        db.execute("UPDATE job_postings SET title=? WHERE id=?", (title,first))
+        db.execute("UPDATE job_postings SET title=?,company=? WHERE id=?", (title,"Example Robotics Systems",first))
     with served(mobile,True) as origin, sync_playwright() as pw:
         channel=os.environ.get("AJOB_TEST_BROWSER_CHANNEL")
         if not channel and not Path(pw.chromium.executable_path).is_file():
@@ -351,7 +351,7 @@ def test_mobile_card_controls_and_bottom_actions(setup,tmp_path,width,height,sch
                 assert control.evaluate("el => !!(el.compareDocumentPosition(el.closest('.job-list-item').querySelector('[data-manual-start]')) & Node.DOCUMENT_POSITION_FOLLOWING)")
                 assert control.evaluate("el => el.getBoundingClientRect().bottom <= el.closest('.job-list-item').querySelector('[data-manual-start]').getBoundingClientRect().top")
             grip=card.locator(".card-top-grip")
-            assert grip.evaluate("el => {const g=el.getBoundingClientRect(),c=el.closest('.job').getBoundingClientRect(),t=el.parentElement.querySelector('.job-company').getBoundingClientRect(); return Math.abs(g.left+g.width/2-c.left-c.width/2)<2 && g.top>=c.top && g.bottom<=t.top && g.width>=44 && g.height>=44;}")
+            assert grip.evaluate("el => {const g=el.getBoundingClientRect(),c=el.closest('.job').getBoundingClientRect(),r=el.parentElement.getBoundingClientRect(),n=el.parentElement.querySelector('.job-company').getBoundingClientRect(),p=el.parentElement.querySelector('.card-company-people').getBoundingClientRect(),t=el.closest('.job-copy').querySelector('strong').getBoundingClientRect(); return el.parentElement.matches('.card-company-row') && Math.abs(g.left+g.width/2-c.left-c.width/2)<2 && g.top>=c.top && n.right<=g.left && g.right<=p.left && r.bottom<=t.top && r.height<=48 && g.width>=44 && g.height>=44 && el.contains(document.elementFromPoint(g.x+g.width/2,g.y+g.height/2));}")
             assert grip.evaluate("el => {const g=el.getBoundingClientRect(),b=el.closest('.job').querySelector('.stage-chip').getBoundingClientRect(); return g.right<=b.left || g.bottom<=b.top || b.bottom<=g.top;}")
             people=card.get_by_role("link",name="Find People on LinkedIn")
             expect(people).to_have_count(1)
