@@ -14,6 +14,7 @@ from src.matching.hebrew_student_title import (
 )
 
 MISSING_DETAIL = ("possible", "confirm_study_evidence")
+PROVIDER_ONLY_SOURCE = "goozali-provider-unverified"
 
 LABELS = {
     ("relevant", "verified_student"): "Student eligibility supported by the posting.",
@@ -48,6 +49,10 @@ def decide_unverified_listing(job):
 
 
 def decide(job, profile):
+    # The explicit identity-bound provider gate is the only route for this
+    # third-party-only provenance; generic scanner paths fail closed.
+    if job.source == PROVIDER_ONLY_SOURCE:
+        return "excluded", "not_reviewable_student"
     place = classify_job_location(resolve_job_destination(job.location, job.description))
     if not place.eligible:
         return "excluded", "location_not_eligible"
@@ -133,10 +138,15 @@ def decide(job, profile):
 
 def stored(job):
     pair = (job.stage_a_classification, job.stage_a_reason)
+    if job.source == PROVIDER_ONLY_SOURCE and pair != MISSING_DETAIL:
+        # A malformed third-party-only row must never display as verified.
+        return pair if pair in LABELS and pair[0] == "excluded" else (None, None)
     return pair if pair in LABELS else (None, None)
 
 
 def reason(job):
+    if job.source == PROVIDER_ONLY_SOURCE and stored(job) == MISSING_DETAIL:
+        return "Goozali listing; confirm employer details, work hours and student eligibility."
     if (stored(job) == MISSING_DETAIL and not job.description and not job.requirements
             and apple_formal_student_listing(job)):
         return "Official student listing; full details could not be verified. Confirm eligibility and requirements."

@@ -24,6 +24,7 @@ class EmailJobRecommendation:
     reason: str
     eligibility_status: str = 'student_eligible'
     eligibility_reason: str = ''
+    source_credit: str = ''
 
 
 class RecommendationUnavailable(Enum):
@@ -107,9 +108,10 @@ def compose_scan_summary(
                                 if item.eligible and item.eligibility_status != 'ineligible'
                                 and item.job_url not in dismissed_urls)
     else:
+        from src.matching.stage_a_decisions import PROVIDER_ONLY_SOURCE
         location_verified_jobs = tuple(
             job for job in new_jobs
-            if classify_job_location(resolve_job_destination(job.location, job.description)).eligible
+            if job.source != PROVIDER_ONLY_SOURCE and classify_job_location(resolve_job_destination(job.location, job.description)).eligible
         )
     notified_count = len(location_verified_jobs) if recommendations is None else sum(
         item.eligibility_status == 'student_eligible' for item in recommendations)
@@ -144,6 +146,15 @@ def compose_scan_summary(
         coverage_detail += ("Sources may be retried during recovery; this email does not promise a retry "
                             "or reflect its outcome.\n")
         coverage_detail += "Any later scan retry is not reflected in this email.\n"
+    provider = getattr(summary, "provider_discovery", None)
+    if provider is not None:
+        coverage_detail += (f"Goozali discovery (separate, not direct employer coverage): "
+                            f'{provider["completed"]}/{provider["expected"]} company lookups complete; '
+                            f'{provider["provider_candidates"]} listings; '
+                            f'{provider["counts"].get("detail_complete", 0)}/'
+                            f'{provider["counts"].get("detail_candidates", 0)} full details confirmed; '
+                            f'{provider["counts"].get("inserted", 0)} new possible roles. '
+                            f'Provider status: {provider["state"]}.\n')
     if profile_unavailable:
         details = "Discovered jobs are still available separately in All discoveries."
     elif recommendations is not None:
@@ -155,6 +166,7 @@ def compose_scan_summary(
                 + f"{item.title} at {item.company}\n"
                 f"  {item.location} | {heading}\n"
                 f"  {item.eligibility_reason}\n  {item.reason}\n  {item.job_url}"
+                + ("\n  Jobs data: Goozali" if item.source_credit == "Jobs data: Goozali" else "")
                 for item in sorted(recommendations, key=lambda item: item.score if item.score is not None else -1, reverse=True)
                 if item.eligibility_status == status
             ]

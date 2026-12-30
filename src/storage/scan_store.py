@@ -192,6 +192,12 @@ class ScanStore:
                   job.is_relevant if self.postgres else int(job.is_relevant), job.status)
         with self.transaction():
             self.validate_write()
+            from src.storage.provider_discovery import existing_provider_alias
+            provider_ids = existing_provider_alias(self, job)
+            if provider_ids:
+                job.id = provider_ids[0] if len(provider_ids) == 1 else None
+                self.requisition_aliases_avoided += 1
+                return False
             alias_ids = self._earnix_alias_ids(job)
             if alias_ids:
                 # A grounded duplicate is not a new discovery or an evidence
@@ -256,7 +262,9 @@ class ScanStore:
     def reject_known(self, url):
         with self.transaction():
             self.validate_write()
-            self.execute("UPDATE job_postings SET is_relevant=? WHERE job_url=?", (False if self.postgres else 0, canonical_url(url)))
+            from src.matching.stage_a_decisions import PROVIDER_ONLY_SOURCE
+            self.execute("UPDATE job_postings SET is_relevant=? WHERE job_url=? AND source<>?",
+                         (False if self.postgres else 0, canonical_url(url), PROVIDER_ONLY_SOURCE))
 
     def batch_state(self, slot):
         row = self.execute("SELECT state FROM notification_batches WHERE slot_key=?", (slot,)).fetchone()
