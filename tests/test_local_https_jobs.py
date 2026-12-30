@@ -104,3 +104,56 @@ def test_explicit_mode_rejects_sql_credentials(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgresql://dashboard@synthetic/jobs")
     with pytest.raises(ValueError, match="job-only"):
         LocalHttpsJobRepository.from_env()
+
+@pytest.mark.parametrize("flag", ["0", "1"])
+def test_provider_possible_route_requires_explicit_stage_a_in_both_local_dashboards(tmp_path, monkeypatch, flag):
+    import sqlite3
+    from src.matching.stage_a_decisions import PROVIDER_ONLY_SOURCE
+    from src.web.mobile import MobileAccess, create_mobile_app
+    from src.web.mobile_repository import MobileJobs
+    from src.storage.job_repository import JobRepository
+    from src.models import JobPosting
+
+    repo, _, row_data = make_repository()
+    title = "Synthetic Backend Intern"
+    row_data.update(title=title, company="Synthetic", location="Haifa, Israel",
+                    is_relevant=False, source=PROVIDER_ONLY_SOURCE)
+    monkeypatch.setenv("AJOB_LOCAL_JOB_HTTPS", "1")
+    monkeypatch.setenv("AJOB_STAGE_A_DECISIONS", flag)
+    monkeypatch.setenv("AJOB_STRICT_STUDENT_FEED", "1")
+    monkeypatch.setattr(LocalHttpsJobRepository, "from_env", lambda: repo)
+    monkeypatch.setattr("src.web.app.create_job_repository",
+                        lambda *_: pytest.fail("Unexpected direct SQL or SQLite fallback"))
+    desktop = TestClient(create_app(tmp_path / "unused.db",
+                                   personal_notes_database_path=tmp_path / "notes.db"),
+                         base_url="http://127.0.0.1")
+    assert desktop.get("/health").json()["stage_a_decisions"] == (flag == "1")
+    possible = desktop.get("/?relevance=possible")
+    all_jobs = desktop.get("/?relevance=all")
+    assert (title in possible.text) == (flag == "1")
+    assert (title in all_jobs.text) == (flag == "0")
+    warning = "Goozali listing; confirm employer details, work hours and student eligibility."
+    assert (warning in possible.text) == (flag == "1")
+    assert "Jobs data: Goozali" in (possible.text if flag == "1" else all_jobs.text)
+
+    db = tmp_path / "phone.db"
+    storage = JobRepository(db)
+    storage.initialize()
+    job_id = storage.save(JobPosting(title, "Synthetic", "Haifa, Israel",
+                                    "https://example.test/jobs/1", source=PROVIDER_ONLY_SOURCE))
+    with sqlite3.connect(db) as conn:
+        conn.execute("ALTER TABLE job_postings ADD COLUMN stage_a_classification text")
+        conn.execute("ALTER TABLE job_postings ADD COLUMN stage_a_reason text")
+        conn.execute("UPDATE job_postings SET stage_a_classification=?, stage_a_reason=? WHERE id=?",
+                     ("possible", "confirm_study_evidence", job_id))
+    host, owner = "demo.example.ts.net", "owner@example.test"
+    phone_app = create_mobile_app(MobileJobs(sqlite_path=str(db)), MobileAccess(host, owner),
+                                  shared_triage_path=tmp_path / "desktop_job_triage.db")
+    with TestClient(phone_app, base_url="https://" + host, client=("127.0.0.1", 51800),
+                    headers={"tailscale-user-login": owner, "x-forwarded-proto": "https"}) as phone:
+        possible = phone.get("/?view=possible")
+        all_jobs = phone.get("/?view=all")
+        assert (title in possible.text) == (flag == "1")
+        assert (title in all_jobs.text) == (flag == "0")
+        assert (warning in possible.text) == (flag == "1")
+        assert "Jobs data: Goozali" in (possible.text if flag == "1" else all_jobs.text)

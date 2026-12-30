@@ -442,9 +442,16 @@ if (-not (Test-DashboardReady)) {
     $previousDatabaseUrl = $env:DATABASE_URL
     $previousResumeDirectory = $env:RESUME_DIRECTORY
     $previousHttpsFlag = $env:AJOB_LOCAL_JOB_HTTPS
+    $previousStageAFlag = $env:AJOB_STAGE_A_DECISIONS
     $previousHttpsValues = @{}
     foreach ($name in $httpsEnvNames) { $previousHttpsValues[$name] = [Environment]::GetEnvironmentVariable($name,"Process") }
     try {
+        # Explicit owner preference survives Explorer/scheduled-task stale
+        # inherited environment. Missing setting preserves the prior opt-in.
+        $stageAPreference = [Environment]::GetEnvironmentVariable("AJOB_STAGE_A_DECISIONS", "User")
+        if ($null -ne $stageAPreference) {
+            $env:AJOB_STAGE_A_DECISIONS = if ($stageAPreference -ceq "1") { "1" } else { "0" }
+        }
         if ($httpsMode) {
             $values = $httpsValues
             $env:DATABASE_URL = $null
@@ -486,6 +493,7 @@ if (-not (Test-DashboardReady)) {
         $env:DATABASE_URL = $previousDatabaseUrl
         $env:RESUME_DIRECTORY = $previousResumeDirectory
         $env:AJOB_LOCAL_JOB_HTTPS = $previousHttpsFlag
+        $env:AJOB_STAGE_A_DECISIONS = $previousStageAFlag
         foreach ($name in $httpsEnvNames) { [Environment]::SetEnvironmentVariable($name,$previousHttpsValues[$name],"Process") }
     }
 

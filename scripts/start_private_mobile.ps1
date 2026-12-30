@@ -31,8 +31,14 @@ try {
     $dsnPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureDsn)
     foreach ($name in @('AJOB_MOBILE_HOST', 'AJOB_MOBILE_USER', 'AJOB_MOBILE_DATABASE_URL', 'AJOB_MOBILE_SQLITE_PATH',
                         'AJOB_MOBILE_USE_DESKTOP_RESUME', 'AJOB_MOBILE_DESKTOP_RESUME_DIRECTORY',
-                        'AJOB_MOBILE_DESKTOP_ROOT')) {
+                        'AJOB_MOBILE_DESKTOP_ROOT', 'AJOB_STAGE_A_DECISIONS')) {
         $envBefore[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+    }
+    # Same explicit owner-level opt-in as the desktop launcher. Do not infer
+    # it from the scanner, network or the presence of decision columns.
+    $stageAPreference = [Environment]::GetEnvironmentVariable("AJOB_STAGE_A_DECISIONS", "User")
+    if ($null -ne $stageAPreference) {
+        $env:AJOB_STAGE_A_DECISIONS = if ($stageAPreference -ceq "1") { "1" } else { "0" }
     }
     $env:AJOB_MOBILE_DESKTOP_ROOT = $desktop
     $env:AJOB_MOBILE_HOST = [string]$settings.host
