@@ -24,7 +24,7 @@ class ManualApplyAdapter(RealApplyAdapter):
             return None
         result = {key: getattr(record, key) for key in (
             "artifact_id", "confirmed_at", "message_sent_at", "contact_replied_at",
-            "referral_email_received_at", "stage", "revision")}
+            "referral_email_received_at", "stage", "revision", "return_pending")}
         for key in ("confirmed_at", "message_sent_at", "contact_replied_at", "referral_email_received_at"):
             result[key + "_display"] = datetime.fromisoformat(result[key]).strftime("%d %b %Y, %H:%M UTC") if result[key] else None
         return result

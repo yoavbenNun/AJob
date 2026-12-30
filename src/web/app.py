@@ -426,7 +426,9 @@ def create_app(
         if expected_status is None or job.status != expected_status:
             return None
         if not real_apply.supports(job):
-            if target == "applied" or job.source != MANUAL_JOB_SOURCE:
+            # Manual mode owns canonical and local-overlay tracking identities;
+            # never bypass its reservation if identity verification fails.
+            if getattr(real_apply, "manual_only", False) or target == "applied" or job.source != MANUAL_JOB_SOURCE:
                 return None
             return repository.update_status(job_id, target, expected_status=expected_status)
         return repository.get_by_id(job_id) if real_apply.transition(job, target) else None

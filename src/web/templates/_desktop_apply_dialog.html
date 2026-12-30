@@ -1,5 +1,5 @@
 {% if desktop_apply_workflow.manual_only %}
-<script src="{{ url_for('static', path='manual-apply.js') }}?v=2" defer></script>
+<script src="{{ url_for('static', path='manual-apply.js') }}?v=4" defer></script>
 <link rel="stylesheet" href="{{ url_for('static', path='manual-apply.css') }}">
 {% else %}
 <dialog class="desktop-apply-dialog" data-apply-mode="{{ 'real' if real_apply else 'preview' }}" aria-labelledby="desktop-apply-title">

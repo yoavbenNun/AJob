@@ -18,12 +18,20 @@ async function start(el) {
  } catch(e) {notice.textContent=e.message;}
 }
 const pending=new WeakMap();
+function availability(section) {
+ const controls=[...section.querySelectorAll("[data-manual-toggle]")];
+ const marks=controls.map(b=>b.getAttribute("aria-checked")==="true");
+ controls.forEach((b,i)=>{
+  b.disabled=marks[i]?marks.slice(i+1).some(Boolean):!marks.slice(0,i).every(Boolean);
+  b.title=b.disabled?(marks[i]?"Uncheck later steps first":"Complete earlier steps first"):"";
+ });
+}
 async function toggle(section,control) {
  let state=pending.get(section);
  if(!state) {state={queue:[],running:false,blocked:false,verified:new Map([...section.querySelectorAll("[data-manual-toggle]")].map(b=>[b,b.getAttribute("aria-checked")]))};pending.set(section,state);}
- if(state.blocked) return;
+ if(state.blocked||control.disabled) return;
  const wanted=control.getAttribute("aria-checked")!=="true";
- control.setAttribute("aria-checked",String(wanted));state.queue.push({control,wanted});
+ control.setAttribute("aria-checked",String(wanted));state.queue.push({control,wanted});availability(section);
  if(state.running) return;
  state.running=true;
  const notice=section.querySelector("[data-manual-progress-notice]");
@@ -48,4 +56,7 @@ document.addEventListener("click",e=>{
  const startButton=e.target.closest("[data-manual-start]");if(startButton){void start(startButton);return;}
  const control=e.target.closest("[data-manual-toggle]");if(control&&!control.disabled){const section=control.closest("[data-manual-progress]");if(section)void toggle(section,control);}
 });
+// Do not accept a click between HTML rendering and deferred handler setup.
+// The server marks only initially allowed controls; blocked/pending stay locked.
+document.querySelectorAll("[data-manual-ready]").forEach(control=>{control.disabled=false;});
 })();

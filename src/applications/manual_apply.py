@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 import sqlite3
 
 from src.applications.shared_apply import (
-    Conflict, Pending, Unavailable, OPEN, LEGACY_TARGETS, MILESTONES, _op, JobSnapshot, LOCAL_OVERLAY_ID_BASE, DIGEST_RE, canonical_url,
+    Conflict, Pending, Unavailable, OPEN, LEGACY_TARGETS, _op, JobSnapshot, LOCAL_OVERLAY_ID_BASE, DIGEST_RE, canonical_url,
 )
 
 class ManualSnapshot(JobSnapshot):
@@ -32,7 +32,8 @@ class ManualSnapshot(JobSnapshot):
         return sha256(json.dumps([self.job_id, self.source, canonical_url(self.url)],separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
 
 
-MANUAL_MILESTONES = MILESTONES | {"message_sent"}
+MILESTONE_ORDER = ("message_sent", "contact_replied", "referral_email_received")
+MANUAL_MILESTONES = frozenset(MILESTONE_ORDER)
 MANUAL_DB = "manual-applications-v1.sqlite3"
 APP_ID = 0x414A4D31
 
@@ -47,6 +48,7 @@ class ManualRecord:
     contact_replied_at: str | None
     referral_email_received_at: str | None
     revision: int
+    return_pending: bool
 
     @property
     def stage(self):
@@ -54,7 +56,8 @@ class ManualRecord:
 
 def _record(row):
     return ManualRecord(row["operation_id"], row["confirmed_at"], row["message_sent_at"],
-                        row["contact_replied_at"], row["referral_email_received_at"], row["revision"])
+                        row["contact_replied_at"], row["referral_email_received_at"], row["revision"],
+                        row["return_target"] is not None)
 
 def _sidecars(path):
     return [path, *(path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))]
@@ -75,7 +78,7 @@ def reject_other_records(root, guard, *, paid):
         expected = {"artifacts", "confirmations"} if paid else {"manual_applications"}
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         appid = 0x414A4F42 if paid else APP_ID
-        if tables != expected or db.execute("PRAGMA application_id").fetchone()[0] != appid or db.execute("PRAGMA user_version").fetchone()[0] not in ({1} if paid else {1, 2}):
+        if tables != expected or db.execute("PRAGMA application_id").fetchone()[0] != appid or db.execute("PRAGMA user_version").fetchone()[0] not in ({1} if paid else {1, 2, 3}):
             raise Unavailable("Other Apply storage format is unavailable.")
         # Fixed table names from the program, not user input.
         if any(db.execute("SELECT 1 FROM " + table + " LIMIT 1").fetchone() for table in expected):
@@ -93,7 +96,7 @@ class ManualApplyStore:
             tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if version == 0 and app_id == 0 and not tables:
                 db.execute(f"PRAGMA application_id={APP_ID}")
-                db.execute("PRAGMA user_version=2")
+                db.execute("PRAGMA user_version=3")
                 db.execute("""CREATE TABLE manual_applications (
                     operation_id TEXT PRIMARY KEY, job_key TEXT NOT NULL,
                     content_digest TEXT NOT NULL, expected_status TEXT NOT NULL,
@@ -101,6 +104,7 @@ class ManualApplyStore:
                     confirmed_at TEXT, message_sent_at TEXT, contact_replied_at TEXT,
                     referral_email_received_at TEXT,
                     revision INTEGER NOT NULL DEFAULT 0,
+                    return_target TEXT CHECK(return_target IN ('new','reviewed')),
                     CHECK((state='confirmed')=(confirmed_at IS NOT NULL)),
                     CHECK(state='confirmed' OR (contact_replied_at IS NULL AND referral_email_received_at IS NULL)))""")
                 db.execute("""CREATE UNIQUE INDEX manual_active ON manual_applications(job_key)
@@ -108,8 +112,12 @@ class ManualApplyStore:
             elif version == 1 and app_id == APP_ID and tables == {"manual_applications"}:
                 db.execute("ALTER TABLE manual_applications ADD COLUMN message_sent_at TEXT")
                 db.execute("UPDATE manual_applications SET message_sent_at=confirmed_at WHERE state='confirmed'")
-                db.execute("PRAGMA user_version=2")
-            elif version != 2 or app_id != APP_ID or tables != {"manual_applications"}:
+                db.execute("ALTER TABLE manual_applications ADD COLUMN return_target TEXT CHECK(return_target IN ('new','reviewed'))")
+                db.execute("PRAGMA user_version=3")
+            elif version == 2 and app_id == APP_ID and tables == {"manual_applications"}:
+                db.execute("ALTER TABLE manual_applications ADD COLUMN return_target TEXT CHECK(return_target IN ('new','reviewed'))")
+                db.execute("PRAGMA user_version=3")
+            elif version != 3 or app_id != APP_ID or tables != {"manual_applications"}:
                 raise Unavailable("Unexpected manual Apply storage format.")
 
     @contextmanager
@@ -154,7 +162,7 @@ class ManualApplyStore:
             self._same_job(job, read_job)
             row = self._active(db, job.identity())
             if row:
-                return {"state": "pending_confirmation" if row["state"] == "pending" else "confirmed"}
+                return {"state": "pending_confirmation" if row["state"] == "pending" or row["return_target"] else "confirmed"}
             if job.status not in OPEN | {"applied"}:
                 raise Conflict("Job cannot be applied to.")
             return {"state": "empty"}
@@ -168,9 +176,9 @@ class ManualApplyStore:
             if prior:
                 if prior["job_key"] != key:
                     raise Conflict("Operation belongs to different input.")
-                if prior["state"] == "confirmed" and job.status == "applied":
+                if prior["state"] == "confirmed" and job.status == "applied" and not prior["return_target"]:
                     return _record(prior)
-                if prior["state"] == "pending":
+                if prior["state"] == "pending" or prior["return_target"]:
                     raise Pending("Confirmation outcome uncertain; owner review required.")
                 raise Conflict("Refresh before applying.")
             self._same_job(job, read_job)
@@ -240,9 +248,13 @@ class ManualApplyStore:
             self._same_job(job, read_job)
             row = self._active(db, job.identity())
             if (not row or row["state"] != "confirmed" or row["operation_id"] != _op(operation_id)
-                    or row["revision"] != expected_revision):
+                    or row["revision"] != expected_revision or row["return_target"]):
                 raise Conflict("Progress changed. Refresh before editing.")
             if bool(row[column]) != recorded:
+                index = MILESTONE_ORDER.index(milestone)
+                if (recorded and not all(row[step + "_at"] for step in MILESTONE_ORDER[:index])
+                        or not recorded and any(row[step + "_at"] for step in MILESTONE_ORDER[index+1:])):
+                    raise Conflict("Complete milestones in order; undo in reverse.")
                 db.execute(f"UPDATE manual_applications SET {column}=?,revision=revision+1 WHERE operation_id=?",
                            (_now() if recorded else None, operation_id))
             return _record(self._active(db, job.identity()))
@@ -252,6 +264,56 @@ class ManualApplyStore:
             raise Conflict("Use Apply to confirm the manual message.")
         with self._transaction() as db:
             self._same_job(job, read_job)
-            if self._active(db, job.identity()):
+            row = self._active(db, job.identity())
+            if not row:
+                return compare_and_set(job.job_id, target, job.status)
+            if (row["state"] != "confirmed" or row["return_target"] or
+                    job.status != "applied" or target not in {"new", "reviewed"}):
                 raise Conflict("Application exists or is pending; do not overwrite.")
-            return compare_and_set(job.job_id, target, job.status)
+            operation_id = row["operation_id"]
+            # Commit a durable reservation before calling external status CAS.
+            # Block concurrent returns/re-Apply/milestone edits without erasing
+            # attestations until the canonical status change is verified.
+            db.execute("UPDATE manual_applications SET return_target=? WHERE operation_id=?",
+                       (target, operation_id))
+        try:
+            self._same_job(job, read_job)
+        except Exception:
+            self._cancel_return(operation_id, target)
+            raise Conflict("Job could not be verified. Refresh before moving.") from None
+        try:
+            changed = compare_and_set(job.job_id, target, job.status)
+        except Exception:
+            raise Pending("Return outcome uncertain; owner review required.") from None
+        if changed is False:
+            self._cancel_return(operation_id, target)
+            return False
+        if changed is not True:
+            raise Pending("Return outcome uncertain; owner review required.")
+        try:
+            observed = read_job(job.job_id)
+            if (observed is None or observed.identity() != job.identity()
+                    or observed.content_sha256 != job.content_sha256 or observed.status != target):
+                raise Pending("Return outcome uncertain; owner review required.")
+            with self._transaction() as db:
+                # Keep the retired operation ID so stale Apply cannot replay.
+                if db.execute("""UPDATE manual_applications
+                    SET state='rejected',confirmed_at=NULL,message_sent_at=NULL,
+                        contact_replied_at=NULL,referral_email_received_at=NULL,
+                        return_target=NULL,revision=revision+1
+                    WHERE operation_id=? AND state='confirmed' AND return_target=?""",
+                    (operation_id, target)).rowcount != 1:
+                    raise Pending("Return outcome uncertain; owner review required.")
+            return True
+        except Exception:
+            raise Pending("Return outcome uncertain; owner review required.") from None
+
+    def _cancel_return(self, operation_id, target):
+        try:
+            with self._transaction() as db:
+                if db.execute("""UPDATE manual_applications SET return_target=NULL,revision=revision+1
+                    WHERE operation_id=? AND state='confirmed' AND return_target=?""",
+                    (operation_id,target)).rowcount != 1:
+                    raise Pending("Return outcome uncertain; owner review required.")
+        except Exception:
+            raise Pending("Return outcome uncertain; owner review required.") from None

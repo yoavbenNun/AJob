@@ -1,6 +1,6 @@
 {% if mobile_apply_workflow.manual_only %}
 {% if job.status in ('new','reviewed') %}
-<button type="button" class="primary-button mobile-apply-open" data-manual-start data-job-id="{{ job.id }}" data-expected-status="{{ job.status }}" data-csrf="{{ mobile_apply_tokens[job.id] }}" data-view="mobile"{% if not mobile_apply_workflow.can_apply(job) %} disabled title="Apply temporarily unavailable. Reload to check."{% endif %}>Apply</button>
+<button type="button" class="primary-button mobile-apply-open" data-manual-start data-job-id="{{ job.id }}" data-expected-status="{{ job.status }}" data-csrf="{{ mobile_apply_tokens[job.id] }}" data-view="mobile" disabled{% if mobile_apply_workflow.can_apply(job) %} data-manual-ready{% else %} title="Apply temporarily unavailable. Reload to check."{% endif %}>Apply</button>
 <span class="manual-circle-notice" data-manual-start-notice role="status"></span>
 {% endif %}
 {% else %}
