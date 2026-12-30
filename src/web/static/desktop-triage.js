@@ -1,9 +1,18 @@
 (() => {
+  let cleanup;
+  function setup() {
+  cleanup?.abort();
+  cleanup = new AbortController();
+  const options = {signal:cleanup.signal};
+  const listen = (node,event,handler) => node.addEventListener(event,handler,options);
+  const write = phase => document.dispatchEvent(new CustomEvent("ajob:cache-write",{detail:phase}));
   let dragged = null, hovered = null, pending = false, undoAction = null;
   const grips = [...document.querySelectorAll('.triage-grip[draggable=true]')];
   const targets = [...document.querySelectorAll('[data-triage-target]')];
   const dropTargets = targets.filter(node => !node.hasAttribute('data-triage-drop-disabled'));
   const feedback = document.querySelector('.triage-feedback');
+  if (!feedback) return;
+  feedback.hidden = true;
   const undo = feedback.querySelector('.triage-undo');
   const close = feedback.querySelector('.triage-close');
   function notify(message, callback = null) {
@@ -12,8 +21,8 @@
     feedback.hidden = false;
     undo.hidden = !callback;
   }
-  close.addEventListener('click', () => { feedback.hidden = true; });
-  undo.addEventListener('click', async () => {
+  listen(close, 'click', () => { feedback.hidden = true; });
+  listen(undo, 'click', async () => {
     if (!undoAction || pending) return;
     undo.disabled = true;
     try { await undoAction(); } catch (e) { notify(e.message, undoAction); }
@@ -22,6 +31,8 @@
   async function dismiss(card, action, reason) {
     const fields = {action, csrf_token:card.dataset.triageCsrf};
     if (reason) fields.reason = reason;
+    write("start");
+    try {
     const r = await fetch('/jobs/' + encodeURIComponent(card.dataset.jobId) + '/dismissal', {
       method:'POST', credentials:'same-origin',
       body:new URLSearchParams(fields)
@@ -31,6 +42,7 @@
       throw Error(action === 'dismiss' ? 'Could not dismiss this job.' : 'Could not restore this job.');
     }
     return result;
+    } finally { write("end"); }
   }
   function changeStageCount(stage, delta) {
     const target = targets.find(node => node.dataset.triageTarget === stage);
@@ -60,7 +72,7 @@
     updateShown();
   }
   document.querySelectorAll('.triage-dismiss').forEach(button => {
-    button.addEventListener('click', async () => {
+    listen(button, 'click', async () => {
       if (pending) return;
       pending = true;
       const card = button.closest('.job-card');
@@ -92,7 +104,7 @@
     hovered = null;
   }
   grips.forEach(grip => {
-    grip.addEventListener('dragstart', event => {
+    listen(grip, 'dragstart', event => {
       if (pending || event.target !== grip) { event.preventDefault(); return; }
       const card = grip.closest('.job-card');
       dragged = card;
@@ -108,10 +120,10 @@
       card.classList.add('triage-dragging');
       dropTargets.forEach(node => node.classList.add('triage-target'));
     });
-    grip.addEventListener('dragend', reset);
+    listen(grip, 'dragend', reset);
   });
   dropTargets.forEach(node => {
-    node.addEventListener('dragover', event => {
+    listen(node, 'dragover', event => {
       if (!dragged || pending) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
@@ -121,13 +133,13 @@
         hovered = node;
       }
     });
-    node.addEventListener('dragleave', event => {
+    listen(node, 'dragleave', event => {
       if (!node.contains(event.relatedTarget)) {
         node.classList.remove('triage-over');
         if (hovered === node) hovered = null;
       }
     });
-    node.addEventListener('drop', async event => {
+    listen(node, 'drop', async event => {
       if (!dragged || pending) return;
       event.preventDefault();
       const card = dragged;
@@ -137,7 +149,7 @@
   });
 
   document.querySelectorAll('[data-focused-move]').forEach(button => {
-    button.addEventListener('click', () => {
+    listen(button, 'click', () => {
       const target = dropTargets.find(item => item.dataset.triageTarget === button.dataset.focusedMove);
       if (target && !pending) moveCard(button.closest('.job-card'), target);
     });
@@ -150,6 +162,7 @@
       const active = targets.find(target => target.getAttribute('aria-current') === 'page');
       const leavesView = Boolean(active ? active.dataset.triageTarget !== to : card.closest('.focused-grid'));
       pending = true;
+      write('start');
       feedback.hidden = true;
       card.setAttribute('aria-busy', 'true');
       card.classList.add('triage-saving');
@@ -196,6 +209,10 @@
         card.classList.remove('triage-saving');
         card.removeAttribute('aria-busy');
         pending = false;
+        write('end');
       }
   }
+  }
+  setup();
+  document.addEventListener("ajob:tab-render",setup);
 })();

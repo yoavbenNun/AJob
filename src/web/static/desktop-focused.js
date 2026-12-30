@@ -1,8 +1,14 @@
 
 (() => {
   'use strict';
+  let cleanup, observer;
+  function setup() {
+  cleanup?.abort(); observer?.disconnect();
+  cleanup = new AbortController();
+  const options = {signal:cleanup.signal};
   const grid = document.querySelector('.focused-grid');
   if (!grid) return;
+  const gridView = new URL(location.href).searchParams.get('relevance') || 'relevant';
   const inbox = grid.querySelector('.focused-inbox');
   const cards = [...grid.querySelectorAll('.job-card')];
   const rows = [...inbox.querySelectorAll('[data-focused-id]')];
@@ -49,13 +55,19 @@
     if (target) { choose(target.dataset.focusedId, 'pushState'); target.focus(); }
   });
   grid.addEventListener('ajob:focused-restored', event => choose(event.target.dataset.jobId, 'replaceState'));
-  window.addEventListener('popstate', () => choose(selectedFromUrl()));
+  window.addEventListener('popstate', () => {
+    if (grid.isConnected && (new URL(location.href).searchParams.get('relevance') || 'relevant') === gridView) choose(selectedFromUrl());
+  }, options);
   // Existing triage logic owns hidden state, counts, status writes and undo.
   // React only to its actual card visibility; never hide a card via hidden ourselves.
-  new MutationObserver(() => choose(selected)).observe(grid.querySelector('.job-grid'), {
+  observer = new MutationObserver(() => choose(selected));
+  observer.observe(grid.querySelector('.job-grid'), {
     subtree:true,attributes:true,attributeFilter:['hidden']
   });
   choose(selectedFromUrl(), 'replaceState');
   inbox.hidden = false;
   grid.classList.add('focused-ready');
+  }
+  setup();
+  document.addEventListener('ajob:tab-render', setup);
 })();
