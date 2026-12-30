@@ -216,6 +216,8 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
             if job is None or job.status != expected or target == "applied":
                 return False
             if not real_apply.supports(job):
+                if getattr(real_apply, "manual_only", False):
+                    return False
                 return bool(job.source == MANUAL_JOB_SOURCE and legacy_writer(job_id, target, expected))
             return real_apply.transition(job, target)
 

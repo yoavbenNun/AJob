@@ -6,6 +6,7 @@
 .manual-circle-number{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;border:1px solid currentColor;background:Canvas;color:CanvasText;font-weight:650;font-size:1rem;box-sizing:border-box}
 .manual-circle-step[aria-checked="true"] .manual-circle-number{background:#16744c;color:#fff;border-color:#16744c;box-shadow:0 0 0 3px #16744c33}
 .manual-circle-label{font-size:.72rem;text-align:center;overflow-wrap:anywhere}
+.manual-circle-step:disabled{cursor:default}
 .manual-circle-step:focus-visible{outline:2px solid currentColor;outline-offset:3px;border-radius:8px}
 .manual-circle-notice{font-size:.75rem;min-height:0;margin:.2rem 0}
 .manual-circle-notice:empty{display:none}

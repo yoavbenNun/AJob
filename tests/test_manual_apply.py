@@ -102,7 +102,16 @@ def test_manual_routes_cross_device_no_paid_or_contact(setup):
           "milestone":"referral_email_received","recorded":"no","expected_revision":str(record.revision)}
     assert d.post(path+"/milestone",data=body,headers={"origin":D}).json()["stage"]==2
     assert m.get(f"/jobs/{jid}").text.count('role="checkbox" aria-checked="true"') == 2
-    assert d.post(f"/jobs/{jid}/status",data={"status":"reviewed","expected_status":"applied","csrf_token":_token(d,jid)},headers={"origin":D}).status_code==409
+    old=stores[0].latest(read(jid))
+    old_body={**body,"expected_revision":str(old.revision)}
+    assert d.post(f"/jobs/{jid}/status",data={"status":"reviewed","expected_status":"applied","csrf_token":_token(d,jid)},headers={"origin":D}).status_code==200
+    assert read(jid).status=="reviewed" and stores[1].latest(read(jid)) is None
+    assert m.post(path+"/milestone",data={**old_body,"csrf_token":_token(m,jid)},headers={"origin":M}).status_code==403
+    assert m.post(path+"/confirm",data={"operation_id":"a"*32,"message_sent":"no","expected_status":"reviewed","csrf_token":_token(m,jid)},headers={"origin":M}).json()=={"status":"applied"}
+    assert stores[0].latest(read(jid)).stage==0
+    with closing(sqlite3.connect(root/MANUAL_DB)) as db:
+        assert db.execute("SELECT state,message_sent_at,contact_replied_at,referral_email_received_at FROM manual_applications WHERE operation_id=?",("1"*32,)).fetchone()==("rejected",None,None,None)
+    assert d.post(path+"/milestone",data={**old_body,"csrf_token":_token(d,jid)},headers={"origin":D}).status_code==409
     assert not (root/"applications-v1.sqlite3").exists()
     assert not (root/"openai-budget.sqlite3").exists()
     assert not (root/"approved-pdf-mapping.dpapi").exists()
@@ -192,16 +201,51 @@ def test_manual_apply_browser_both_layouts(setup,mobile):
             expect(page.locator("[data-manual-progress]")).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             expect(page.locator('[data-manual-toggle][aria-checked="true"]')).to_have_count(0)
-            for key in ("referral_email_received", "message_sent", "contact_replied"):
-                page.locator(f'[data-manual-toggle="{key}"]').click()
+            one=page.locator('[data-manual-toggle="message_sent"]')
+            two=page.locator('[data-manual-toggle="contact_replied"]')
+            three=page.locator('[data-manual-toggle="referral_email_received"]')
+            expect(two).to_be_disabled()
+            expect(three).to_be_disabled()
+            one.click()
+            expect(two).to_be_enabled()
+            expect(three).to_be_disabled()
+            two.click()
+            expect(one).to_be_disabled()
+            expect(three).to_be_enabled()
+            three.click()
             expect(page.locator('[data-manual-toggle][aria-checked="true"]')).to_have_count(3)
             expect(page.locator("[data-manual-progress-notice]")).to_have_text("Saved")
-            page.locator('[data-manual-toggle="message_sent"]').click()
+            expect(one).to_be_disabled()
+            expect(two).to_be_disabled()
+            three.click()
+            expect(two).to_be_enabled()
             expect(page.locator("[data-manual-progress]")).to_have_attribute("data-revision","4")
             page.reload()
             expect(page.locator('[data-manual-toggle][aria-checked="true"]')).to_have_count(2)
+            expect(one).to_be_disabled()
+            expect(two).to_be_enabled()
+            two.click()
+            one.click()
+            expect(page.locator("[data-manual-progress]")).to_have_attribute("data-revision","6")
+            expect(two).to_be_disabled()
+            expect(three).to_be_disabled()
+            one.click()
+            two.click()
+            three.click()
+            expect(page.locator("[data-manual-progress]")).to_have_attribute("data-revision","9")
+            # Use precisely the existing detail status controls, then re-Apply.
+            form=".detail-status" if mobile else ".detail-stage-form"
+            page.locator(form+' button[value="possible"]').click()
+            expect(page.locator("[data-manual-start]")).to_be_visible()
+            expect(page.locator("[data-manual-progress]")).to_have_count(0)
+            assert read(first).status=="new"
+            page.locator("[data-manual-start]").click()
+            expect(page.locator("[data-manual-progress]")).to_be_visible()
+            expect(page.locator('[data-manual-toggle][aria-checked="true"]')).to_have_count(0)
+            expect(two).to_be_disabled()
+            expect(three).to_be_disabled()
             assert "Download PDF" not in page.content()
-            assert calls==[(first,"applied","new")]
+            assert calls==[(first,"applied","new"),(first,"new","applied"),(first,"applied","new")]
         finally: browser.close()
 
 
@@ -267,8 +311,9 @@ def test_homepage_select_second_row_and_applied_badges_both_layouts(setup):
             assert read(second).status=="applied" and read(first).status=="new"
             assert calls==[(second,"applied","new")]
             page.wait_for_load_state("domcontentloaded")
-            page.locator('[data-manual-toggle="referral_email_received"]').click()
-            expect(page.locator("[data-manual-progress-notice]")).to_have_text("Saved")
+            for key in ("message_sent","contact_replied","referral_email_received"):
+                card.locator(f'[data-manual-toggle="{key}"]').click()
+            expect(card.locator("[data-manual-progress-notice]")).to_have_text("Saved")
             phone.goto(mobile_origin+f"/jobs/{first}")
             phone.locator("[data-manual-start]").click()
             expect(phone.locator("[data-manual-progress]")).to_be_visible()
@@ -278,7 +323,7 @@ def test_homepage_select_second_row_and_applied_badges_both_layouts(setup):
         finally:
             browser.close()
 
-def test_manual_overlay_apply_and_sync(setup):
+def test_manual_overlay_apply_and_sync(setup,monkeypatch):
     fixture,root,stores,calls,read,cas,desktop,mobile=setup
     from src.web.local_job_import import LocalJobs
     local = LocalJobs(fixture.repository, root.parent/"manual_jobs.db")
@@ -294,10 +339,29 @@ def test_manual_overlay_apply_and_sync(setup):
     assert d.post(path+"/confirm",data=fields,headers={"origin":D}).json()=={"status":"applied"}
     assert local.get_by_id(jid).status=="applied" and calls==[]
     body={"artifact_id":"8"*32,"expected_status":"applied","csrf_token":_token(m,jid),"milestone":"referral_email_received","recorded":"yes","expected_revision":"0"}
-    assert m.post(path+"/milestone",data=body,headers={"origin":M}).json()["revision"]==1
+    assert m.post(path+"/milestone",data=body,headers={"origin":M}).status_code==409
+    for revision,key in enumerate(("message_sent","contact_replied","referral_email_received")):
+        assert m.post(path+"/milestone",data={**body,"milestone":key,"expected_revision":str(revision)},headers={"origin":M}).json()["revision"]==revision+1
     html=d.get(f"/jobs/{jid}").text
-    assert 'data-manual-toggle="message_sent" role="checkbox" aria-checked="false"' in html
+    assert 'data-manual-toggle="message_sent" role="checkbox" aria-checked="true"' in html
     assert 'data-manual-toggle="referral_email_received" role="checkbox" aria-checked="true"' in html
+    # An unavailable identity check must not use a legacy overlay writer to
+    # bypass the manual store's return reservation on either dashboard.
+    from src.applications.manual_apply import ManualSnapshot
+    old_record=stores[0].latest(ManualSnapshot.from_job(local.get_by_id(jid)))
+    with monkeypatch.context() as blocked:
+        blocked.setattr(ManualApplyAdapter,"supports",lambda self,job:False)
+        assert d.post(f"/jobs/{jid}/status",data={"status":"possible","expected_status":"applied","csrf_token":_token(d,jid)},headers={"origin":D}).status_code==409
+        mobile_html=m.get(f"/jobs/{jid}").text
+        mobile_token=re.search(r'<input type="hidden" name="csrf_token" value="([^"]+)">',mobile_html).group(1)
+        assert m.post(f"/jobs/{jid}/status",data={"status":"reviewed","expected":"applied","csrf_token":mobile_token},headers={"origin":M}).status_code==409
+        assert local.get_by_id(jid).status=="applied"
+        assert stores[1].latest(ManualSnapshot.from_job(local.get_by_id(jid)))==old_record
+    assert d.post(f"/jobs/{jid}/status",data={"status":"possible","expected_status":"applied","csrf_token":_token(d,jid)},headers={"origin":D}).status_code==200
+    assert local.get_by_id(jid).status=="new"
+    assert "data-manual-start" in m.get(f"/jobs/{jid}").text
+    assert m.post(path+"/confirm",data={**fields,"operation_id":"9"*32,"csrf_token":_token(m,jid)},headers={"origin":M}).json()=={"status":"applied"}
+    assert m.get(f"/jobs/{jid}").text.count('role="checkbox" aria-checked="false"')==3
 
 def test_legacy_v1_migration_preserves_sent_attestation(tmp_path):
     root=tmp_path/"legacy"; root.mkdir()
@@ -310,5 +374,101 @@ def test_legacy_v1_migration_preserves_sent_attestation(tmp_path):
         db.execute("INSERT INTO manual_applications VALUES(?,?,?,?,?,?,?,?,?)",("a"*32,"key","digest","new","confirmed","2026-01-01T00:00:00+00:00",None,None,7))
     ManualApplyStore(root,lambda _:None)
     with closing(sqlite3.connect(root/MANUAL_DB)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()==(2,)
+        assert db.execute("PRAGMA user_version").fetchone()==(3,)
         assert db.execute("SELECT message_sent_at,revision FROM manual_applications").fetchone()==("2026-01-01T00:00:00+00:00",7)
+
+@pytest.mark.parametrize("target", ["new","reviewed"])
+def test_return_preserves_on_failed_cas_blocks_concurrent_edits_then_resets(setup,target):
+    fixture,root,stores,calls,read,cas,*_=setup
+    jid=fixture.job_ids[0]
+    record=stores[0].confirm(read(jid),"c"*32,message_sent=True,read_job=read,compare_and_set=cas)
+    with pytest.raises(Conflict):
+        stores[1].record_milestone(read(jid),record.artifact_id,"referral_email_received",recorded=True,
+            expected_revision=0,read_job=read)
+    record=stores[1].record_milestone(read(jid),record.artifact_id,"contact_replied",recorded=True,
+        expected_revision=0,read_job=read)
+    with pytest.raises(Conflict):
+        stores[0].record_milestone(read(jid),record.artifact_id,"message_sent",recorded=False,
+            expected_revision=1,read_job=read)
+    record=stores[0].record_milestone(read(jid),record.artifact_id,"referral_email_received",recorded=True,
+        expected_revision=1,read_job=read)
+    before=(record.message_sent_at,record.contact_replied_at,record.referral_email_received_at)
+    def refused(*args):
+        current=stores[1].latest(read(jid))
+        assert current.return_pending and current.stage==3
+        with pytest.raises(Conflict):
+            stores[1].record_milestone(read(jid),current.artifact_id,"referral_email_received",
+                recorded=False,expected_revision=current.revision,read_job=read)
+        with pytest.raises(Conflict):
+            stores[1].legacy_transition(read(jid),target,read_job=read,compare_and_set=cas)
+        return False
+    assert not stores[0].legacy_transition(read(jid),target,read_job=read,compare_and_set=refused)
+    current=stores[1].latest(read(jid))
+    assert not current.return_pending
+    assert (current.message_sent_at,current.contact_replied_at,current.referral_email_received_at)==before
+    assert stores[0].legacy_transition(read(jid),target,read_job=read,compare_and_set=cas)
+    assert read(jid).status==target
+    new=stores[1].confirm(read(jid),"d"*32,message_sent=False,read_job=read,compare_and_set=cas)
+    assert new.stage==0
+    with pytest.raises(Conflict):
+        stores[0].record_milestone(read(jid),record.artifact_id,"message_sent",recorded=True,
+            expected_revision=0,read_job=read)
+
+
+def test_uncertain_return_is_durable_and_never_clears_attestations(setup):
+    fixture,root,stores,calls,read,cas,*_=setup
+    jid=fixture.job_ids[0]
+    record=stores[0].confirm(read(jid),"e"*32,message_sent=True,read_job=read,compare_and_set=cas)
+    def uncertain(*args):
+        raise TimeoutError
+    with pytest.raises(Pending):
+        stores[0].legacy_transition(read(jid),"reviewed",read_job=read,compare_and_set=uncertain)
+    restarted=ManualApplyStore(root,lambda _:None)
+    latest=restarted.latest(read(jid))
+    assert latest.return_pending and latest.message_sent_at==record.message_sent_at
+    with pytest.raises(Conflict):
+        restarted.legacy_transition(read(jid),"reviewed",read_job=read,compare_and_set=cas)
+    with pytest.raises(Conflict):
+        restarted.record_milestone(read(jid),record.artifact_id,"contact_replied",recorded=True,
+                                    expected_revision=0,read_job=read)
+
+
+def test_v2_out_of_order_history_retained_and_repairable(setup):
+    fixture,root,stores,calls,read,cas,*_=setup
+    jid=fixture.job_ids[0]
+    record=stores[0].confirm(read(jid),"f"*32,message_sent=False,read_job=read,compare_and_set=cas)
+    # Simulate a v2 database created by the previous independent-checkbox mode.
+    with closing(sqlite3.connect(root/MANUAL_DB)) as db,db:
+        db.execute("UPDATE manual_applications SET referral_email_received_at='2026-01-01T00:00:00+00:00',revision=7")
+        db.execute("ALTER TABLE manual_applications DROP COLUMN return_target")
+        db.execute("PRAGMA user_version=2")
+    restarted=ManualApplyStore(root,lambda _:None)
+    observed=restarted.latest(read(jid))
+    assert observed.revision==7 and observed.message_sent_at is None and observed.contact_replied_at is None
+    assert observed.referral_email_received_at=="2026-01-01T00:00:00+00:00"
+    with pytest.raises(Conflict):
+        restarted.record_milestone(read(jid),record.artifact_id,"contact_replied",recorded=True,expected_revision=7,read_job=read)
+    first=restarted.record_milestone(read(jid),record.artifact_id,"message_sent",recorded=True,expected_revision=7,read_job=read)
+    repaired=restarted.record_milestone(read(jid),record.artifact_id,"contact_replied",recorded=True,
+        expected_revision=first.revision,read_job=read)
+    assert repaired.stage==3 and repaired.referral_email_received_at==observed.referral_email_received_at
+
+def test_v2_pending_confirmation_preserved_on_upgrade(setup):
+    fixture,root,stores,calls,read,cas,*_=setup
+    jid=fixture.job_ids[0]
+    def uncertain(*args):
+        raise TimeoutError
+    with pytest.raises(Pending):
+        stores[0].confirm(read(jid),"7"*32,message_sent=False,read_job=read,compare_and_set=uncertain)
+    with closing(sqlite3.connect(root/MANUAL_DB)) as db,db:
+        db.execute("ALTER TABLE manual_applications DROP COLUMN return_target")
+        db.execute("PRAGMA user_version=2")
+        before=db.execute("SELECT * FROM manual_applications").fetchall()
+    upgraded=ManualApplyStore(root,lambda _:None)
+    with closing(sqlite3.connect(root/MANUAL_DB)) as db:
+        after=db.execute("SELECT * FROM manual_applications").fetchall()
+        assert after==[row+(None,) for row in before]
+        assert db.execute("PRAGMA user_version").fetchone()==(3,)
+    assert upgraded.resume(read(jid),read_job=read)=={"state":"pending_confirmation"}
+    with pytest.raises(Conflict):
+        upgraded.confirm(read(jid),"8"*32,message_sent=False,read_job=read,compare_and_set=cas)
