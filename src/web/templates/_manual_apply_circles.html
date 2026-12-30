@@ -6,7 +6,7 @@
     {% set earlier = milestones[:position] | selectattr('2') | list %}
     {% set later = milestones[position+1:] | selectattr('2') | list %}
     {% set blocked = (progress and progress.return_pending) or (at and later|length > 0) or (not at and earlier|length != position) %}
-    <button type="button" class="manual-circle-step" data-manual-toggle="{{ key }}" role="checkbox" aria-checked="{{ 'true' if at else 'false' }}" aria-label="{{ label }}"{% if blocked %} disabled title="{{ 'Return pending; reopen the job' if progress and progress.return_pending else 'Uncheck later steps first' if at else 'Complete earlier steps first' }}"{% endif %}><span class="manual-circle-number" aria-hidden="true">{{ loop.index }}</span><span class="manual-circle-label">{{ label }}</span></button>
+    <button type="button" class="manual-circle-step" data-manual-toggle="{{ key }}" role="checkbox" aria-checked="{{ 'true' if at else 'false' }}" aria-label="{{ label }}" disabled{% if blocked %} title="{{ 'Return pending; reopen the job' if progress and progress.return_pending else 'Uncheck later steps first' if at else 'Complete earlier steps first' }}"{% else %} data-manual-ready{% endif %}><span class="manual-circle-number" aria-hidden="true">{{ loop.index }}</span><span class="manual-circle-label">{{ label }}</span></button>
   {% endfor %}
   </div>
   <p class="manual-circle-notice" data-manual-progress-notice role="status" aria-live="polite"></p>

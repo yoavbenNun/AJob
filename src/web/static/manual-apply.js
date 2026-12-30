@@ -56,4 +56,7 @@ document.addEventListener("click",e=>{
  const startButton=e.target.closest("[data-manual-start]");if(startButton){void start(startButton);return;}
  const control=e.target.closest("[data-manual-toggle]");if(control&&!control.disabled){const section=control.closest("[data-manual-progress]");if(section)void toggle(section,control);}
 });
+// Do not accept a click between HTML rendering and deferred handler setup.
+// The server marks only initially allowed controls; blocked/pending stay locked.
+document.querySelectorAll("[data-manual-ready]").forEach(control=>{control.disabled=false;});
 })();
