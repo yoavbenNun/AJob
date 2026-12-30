@@ -425,14 +425,14 @@ input[type="submit"]:is(:active, [data-press-feedback]):not(:focus-visible) { ou
 .job-move-grip::before { inset:9px; border-radius:50%; }
 .job-move-grip:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 
-/* The same glass rail stays at the top and doubles as the move targets. */
+/* Keep the sticky glass tab rail; show the same controls locally during touch drag. */
 #main > .views {
   position: sticky;
   top: calc(env(safe-area-inset-top, 0px) + .5rem);
   z-index: 24;
   isolation: isolate;
 }
-#main > .views[data-move-mode] {
+#main > .views[data-move-mode], .job-drag-rail[data-move-mode] {
   box-shadow: 0 0 0 1px color-mix(in srgb,var(--accent) 32%,transparent),
     0 10px 24px -14px var(--accent), inset 0 1px 0 var(--ridge);
 }
@@ -450,7 +450,7 @@ input[type="submit"]:is(:active, [data-press-feedback]):not(:focus-visible) { ou
   box-shadow:0 4px 12px -8px var(--strong);
 }
 @media (prefers-reduced-motion:no-preference) {
-  #main > .views[data-move-mode]::after {
+  #main > .views[data-move-mode]::after, .job-drag-rail[data-move-mode]::after {
     content:""; position:absolute; inset:0; z-index:2; border-radius:inherit; pointer-events:none;
     background:linear-gradient(105deg,transparent 39%,color-mix(in srgb,#fff 57%,var(--accent)) 49%,transparent 61%);
     background-size:230% 100%; background-repeat:no-repeat;
@@ -462,6 +462,22 @@ input[type="submit"]:is(:active, [data-press-feedback]):not(:focus-visible) { ou
     76% { opacity:.32; }
     100% { background-position:0% 0; opacity:0; }
   }
+}
+
+/* The floating rail exists only during a drag, with the original glass styling.
+   A solid base makes targets legible above any job or the sticky navigation. */
+.job-drag-rail {
+  position:fixed; z-index:48; isolation:isolate; margin:0;
+  grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr);
+  background:linear-gradient(145deg,var(--frost-rail),var(--frost-well)),var(--surface);
+  box-shadow:var(--frost-raised);
+}
+.views.views--shared.job-drag-rail { grid-template-columns:none; }
+.job-drag-rail .view-tab { min-width:0; }
+.job-drag-rail .job-move-cue { white-space:normal; text-align:center; width:max-content; max-width:100%; }
+@media (prefers-reduced-motion:no-preference) {
+  .job-drag-rail { animation:job-drag-rail-appear 120ms ease-out both; }
+  @keyframes job-drag-rail-appear { from { opacity:0; } to { opacity:1; } }
 }
 
 /* Soften moving content behind the glass only while the rail is pinned. */
@@ -505,7 +521,7 @@ input[type="submit"]:is(:active, [data-press-feedback]):not(:focus-visible) { ou
   }
 }
 
-/* Keep the three bottom controls aligned; the people shortcut has its own corner. */
+/* The move handle sits at top center, with the existing people/status controls. */
 .results--shared .job-company, .results--shared .job-copy > strong {
   display:block; padding-inline-end:2.65rem;
 }
@@ -520,20 +536,63 @@ input[type="submit"]:is(:active, [data-press-feedback]):not(:focus-visible) { ou
 .results--shared .job-chips { display:block; }
 .results--shared .job-badges { flex-wrap:wrap; }
 .results--shared .job-extra-chip { display:inline-flex; }
+.card-top-grip { justify-self:center; width:44px; margin-top:-.55rem; z-index:1; }
 .card-footer-actions {
-  display:grid; grid-template-columns:minmax(0,1fr) 44px minmax(0,1fr);
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
   align-items:center; gap:.2rem; margin-top:.18rem;
 }
 .card-footer-actions > div { display:flex; min-width:0; }
 .card-footer-start { justify-content:flex-start; }
-.card-footer-center { justify-content:center; }
 .card-footer-end { justify-content:flex-end; }
 .card-footer-actions .job-quick { z-index:1; }
 .results--shared .card-footer-actions .job-quick-official { padding-inline:.55rem; }
 .results--shared .card-footer-actions .job-quick-official span { display:inline; }
-.card-dismiss { border:0; background:transparent; padding:0 .52rem; cursor:pointer; color:var(--muted); }
-.card-dismiss::before { background:transparent; box-shadow:none; }
-.card-dismiss:active::before { background:var(--soft); box-shadow:none; }
+/* A quiet red Dismiss and the existing green Apply share the bottom row. */
+.card-bottom-actions {
+  position:relative; z-index:1; display:grid; grid-template-columns:minmax(0,1fr);
+  gap:.42rem; align-items:center;
+}
+.card-bottom-actions:has(.card-dismiss):has(.mobile-apply-open) {
+  grid-template-columns:repeat(2,minmax(0,1fr));
+}
+.card-bottom-actions:not(:has(button)) { display:none; }
+.card-bottom-actions .mobile-apply-open { width:100%; min-width:0; }
+.card-bottom-actions .primary-button.mobile-apply-open {
+  color:#24664c; color:light-dark(#24664c,#b3dfc1); background:transparent;
+  border-color:color-mix(in srgb,currentColor 29%,transparent); box-shadow:none;
+}
+:root[data-theme="dark"] .card-bottom-actions .primary-button.mobile-apply-open { color:#b3dfc1; }
+@media (prefers-color-scheme:dark) {
+  :root:not([data-theme]) .card-bottom-actions .primary-button.mobile-apply-open { color:#b3dfc1; }
+}
+.card-bottom-actions .primary-button.mobile-apply-open:is(:active,[data-press-feedback]):not(:disabled) {
+  background:color-mix(in srgb,currentColor 12%,transparent);
+  box-shadow:inset 0 0 0 1px currentColor;
+}
+.card-bottom-actions .primary-button.mobile-apply-open:focus-visible,
+.card-bottom-actions .card-dismiss:focus-visible {
+  outline:2px solid currentColor; outline-offset:2px;
+}
+@media (hover:hover) {
+  .card-bottom-actions .primary-button.mobile-apply-open:hover:not(:disabled) {
+    background:color-mix(in srgb,currentColor 7%,transparent);
+  }
+}
+.card-bottom-actions .mobile-apply-action { margin:0; width:100%; }
+.card-bottom-actions .manual-circle-notice { grid-column:1/-1; }
+.card-bottom-actions .card-dismiss {
+  width:100%; min-height:44px; padding:.45rem .75rem; cursor:pointer;
+  color:#9a4c4d; color:light-dark(#9a4c4d,#f0a7a7); background:transparent;
+  border:1px solid color-mix(in srgb,currentColor 29%,transparent); border-radius:.7rem;
+  font-size:.83rem; font-weight:720; line-height:1.2;
+}
+:root[data-theme="dark"] .card-bottom-actions .card-dismiss { color:#f0a7a7; }
+@media (prefers-color-scheme:dark) {
+  :root:not([data-theme]) .card-bottom-actions .card-dismiss { color:#f0a7a7; }
+}
+.card-bottom-actions .card-dismiss::before { content:none; }
+.card-bottom-actions .card-dismiss:active { background:color-mix(in srgb,currentColor 8%,transparent); }
+
 .job-list-item[hidden] { display:none !important; }
 .job-move-note { display:flex; flex-wrap:wrap; gap:.65rem; align-items:center; }
 .job-move-note button { color:var(--strong); background:transparent; min-height:32px;
@@ -557,10 +616,9 @@ input[type="submit"]:is(:active, [data-press-feedback]):not(:focus-visible) { ou
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--muted) 22%,transparent);
 }
 
-/* Icon-only note shortcut, immediately before Dismiss without moving the center grip. */
+/* Icon-only note shortcut stays at the lower-right above the action row. */
 .card-footer-end { align-items:center; }
 .card-footer-end .card-note { flex:0 0 44px; padding:0; position:relative; }
-.card-footer-end .card-dismiss { flex-shrink:0; padding-inline:.39rem; }
 .card-note.has-note::after { content:""; position:absolute; top:5px; right:5px; width:8px; height:8px;
   border-radius:50%; background:var(--strong); border:1px solid var(--surface); pointer-events:none; }
 .mobile-note-dialog { width:min(calc(100% - 2rem),28rem); max-height:calc(100% - 2rem);
@@ -577,8 +635,7 @@ input[type="submit"]:is(:active, [data-press-feedback]):not(:focus-visible) { ou
 .mobile-note-actions button { min-height:44px; }
 
 /* Keep the icon's tap target, but no visible pill or fill around it. */
-.card-footer-end:has(.card-note) { display:grid; grid-template-columns:minmax(44px,1fr) auto; align-items:center; }
-.card-footer-end .card-note { width:44px; min-width:44px; min-height:44px; justify-self:center;
+.card-footer-end .card-note { width:44px; min-width:44px; min-height:44px;
   border:0; background:transparent; box-shadow:none; }
 .card-footer-end .card-note::before { content:none; }
 .card-note:active svg { opacity:.65; }

@@ -235,7 +235,7 @@ def test_compact_production_list_without_apply(demo,width,height,theme):
                 page.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
                 page.goto(origin+"/?view=matches")
                 expect(page.locator(".views [aria-current=page]")).to_have_text("Relevant Roles")
-                expect(page.locator("link[href='/app.css?v=20261226-compact-mobile']")).to_have_count(1)
+                expect(page.locator("link[href='/app.css?v=20261230-card-actions']")).to_have_count(1)
                 assert page.locator(".intro").bounding_box()["height"] < 150
                 assert page.locator(".intro").evaluate("(e) => getComputedStyle(e, '::after').display") == "none"
                 assert page.locator(".job-detail-trigger").first.bounding_box()["y"] < height - 48

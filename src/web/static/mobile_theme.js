@@ -595,8 +595,37 @@
     return over?.dataset.dropView;
   }
   function showTargets(byTouch) {
-    rail = document.querySelector("#main [data-job-views]");
-    if (!rail || rail.querySelectorAll("a[data-drop-view]").length < 2) return false;
+    const source = document.querySelector("#main [data-job-views]");
+    const options = source ? [...source.querySelectorAll("a[data-drop-view]")] : [];
+    if (options.length < 2) return false;
+    rail = source;
+    if (byTouch) {
+      // Copy only the server-rendered permitted targets. Keep the real tab rail
+      // in place for navigation; never copy its disabled Apply target.
+      rail = document.createElement("nav");
+      rail.className = source.className + " job-drag-rail";
+      rail.setAttribute("aria-label","Move job between views");
+      for (const option of options) {
+        const target = option.cloneNode(true);
+        target.tabIndex = -1; // Keyboard selection remains on the original rail.
+        rail.append(target);
+      }
+      const card = press.card.getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const left = viewport?.offsetLeft || 0;
+      const top = viewport?.offsetTop || 0;
+      const width = viewport?.width || document.documentElement.clientWidth;
+      const height = viewport?.height || document.documentElement.clientHeight;
+      // Anchor once to the card's top, as close as the visible safe area permits.
+      // A viewport change during the gesture cancels instead of shifting targets.
+      const railWidth = Math.min(card.width, width - 16);
+      if (railWidth <= 0) { rail = null; return false; }
+      rail.style.width = railWidth + "px";
+      rail.style.left = Math.max(left+8,Math.min(card.left+(card.width-railWidth)/2,left+width-railWidth-8)) + "px";
+      document.body.append(rail);
+      const y = Math.max(top+8,Math.min(card.top-rail.offsetHeight-24,top+height-rail.offsetHeight-32));
+      rail.style.top = "max(calc(env(safe-area-inset-top, 0px) + 8px), " + y + "px)";
+    }
     rail.dataset.moveMode = byTouch ? "drag" : "pick";
     cue = document.createElement("span");
     cue.className = "job-move-cue";
@@ -631,7 +660,8 @@
     }
     press = undefined;
     over?.removeAttribute("data-over");
-    rail?.removeAttribute("data-move-mode");
+    if (rail?.classList.contains("job-drag-rail")) rail.remove();
+    else rail?.removeAttribute("data-move-mode");
     cue?.remove(); ghost?.remove();
     rail = cue = ghost = over = pickerGrip = pickerCard = null;
   }
@@ -658,7 +688,7 @@
     cancel();
     if (!touchScreen.matches || !window.fetch || busy || event.touches.length !== 1 ||
         event.defaultPrevented || !(event.target instanceof Element) ||
-        event.target.closest(".job-quick:not(.job-move-grip), .mobile-reason-options button, input, select, textarea")) return;
+        event.target.closest(".job-quick:not(.job-move-grip), button:not(.job-move-grip), input, select, textarea")) return;
     const card = event.target.closest(".job[data-move-job]");
     if (!card || !card.closest("#main") || Math.abs((window.visualViewport?.scale || 1)-1) > .03) return;
     const t = event.touches[0];
@@ -691,6 +721,11 @@
     move(curr.card, view);
   },{passive:false,capture:true});
   document.addEventListener("touchcancel",cancel,{passive:true});
+  function cancelOnViewportChange() { if (press?.drag) cancel(); }
+  window.addEventListener("scroll",cancelOnViewportChange,{passive:true});
+  window.addEventListener("resize",cancelOnViewportChange,{passive:true});
+  window.visualViewport?.addEventListener("resize",cancelOnViewportChange,{passive:true});
+  window.visualViewport?.addEventListener("scroll",cancelOnViewportChange,{passive:true});
   window.addEventListener("ajob:view-shown",cancel);
   document.addEventListener("keydown",event => {
     if (event.key !== "Escape" || !rail) return;
