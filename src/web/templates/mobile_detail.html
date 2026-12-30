@@ -40,7 +40,7 @@
     <div class="detail-identity">
       <p class="overline"><span class="intro-dot" aria-hidden="true"></span>{{ job.company }}</p>
       <h1 dir="auto">{{ job.title }}</h1>
-      <p class="detail-location" dir="auto">{{ job.location }}</p>
+      <p class="detail-location" dir="auto">{{ job.location }}{% if job.source in ("Jobs data: Goozali", "goozali-provider-unverified") %} · <small>Jobs data: Goozali</small>{% endif %}</p>
     </div>
     <div class="detail-job-meta">
       {% if not status_enabled %}<span class="chip{% if job.status == 'new' %} new-chip{% endif %}">{{ job.status|capitalize }}</span>{% endif %}
