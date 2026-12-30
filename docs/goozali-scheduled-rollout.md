@@ -72,4 +72,3 @@ change only**; do not independently merge overlapping dependencies.
   dashboard rendering and normal mail with synthetic destination. Activation,
   secret setup, production scan, physical iPhone verification and any permission
   changes are separate user-approved steps.
-
