@@ -434,10 +434,25 @@ def test_mobile_touch_drag_uses_nearby_status_rail(setup,tmp_path,width,height,s
             def touch(kind, p=None):
                 cdp.send("Input.dispatchTouchEvent",{"type":kind,"touchPoints":[p] if p else []})
             def center_card():
-                card.evaluate("el=>el.scrollIntoView({block:'center',behavior:'instant'})")
-                phone.wait_for_function("document.readyState === 'complete'")
+                # Wait for scrolling to settle before starting a new touch:
+                # on a fast Chromium runner the queued scroll event can
+                # otherwise correctly cancel the drag immediately.
+                card.evaluate("""el=>new Promise(resolve=>{
+                    el.scrollIntoView({block:'center',behavior:'instant'});
+                    let last, stable=0;
+                    function check(){
+                        const v=window.visualViewport;
+                        const p=[scrollY,el.getBoundingClientRect().top,v?.offsetTop,v?.height].join(':');
+                        stable=p===last ? stable+1 : 0;
+                        last=p;
+                        if(stable>=6) resolve();
+                        else requestAnimationFrame(check);
+                    }
+                    requestAnimationFrame(check);
+                })""")
             def begin_drag():
                 center_card()
+                assert grip.evaluate("el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));}")
                 start=point(grip)
                 touch("touchStart",start)
                 touch("touchMove", {**start,"y":start["y"]-18})
@@ -469,6 +484,11 @@ def test_mobile_touch_drag_uses_nearby_status_rail(setup,tmp_path,width,height,s
             phone.wait_for_function("(previous)=>scrollY<previous",arg=initial_scroll)
             expect(floating).to_have_count(0)
             assert calls==[]
+            # The ordinary scroll check intentionally generates momentum.
+            # Start the independent drag check from a fresh list instead of
+            # letting residual scroll cancellation race the next gesture.
+            phone.goto(origin+"/?view=matches")
+            expect(card).to_be_visible()
             begin_drag()
             phone.screenshot(path=str(tmp_path/f"drag-rail-{width}-{scheme}.png"), animations="disabled")
             touch("touchCancel")
