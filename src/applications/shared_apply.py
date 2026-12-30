@@ -66,6 +66,10 @@ class JobSnapshot:
         # resolve through its authoritative repository, never the merged list.
         if type(job.id) is not int or not 0 < job.id < LOCAL_OVERLAY_ID_BASE or job.source == "manual-url":
             raise Conflict("Unsupported job identity.")
+        return cls._from_job(job)
+
+    @classmethod
+    def _from_job(cls, job):
         fields = [job.title, job.company, job.location, job.description, job.requirements]
         if any(not isinstance(field, str) for field in fields):
             raise Conflict("Unsupported job content.")

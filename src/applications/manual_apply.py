@@ -3,12 +3,36 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from hashlib import sha256
+import json
+from urllib.parse import urlsplit
 import sqlite3
 
 from src.applications.shared_apply import (
-    Conflict, Pending, Unavailable, OPEN, LEGACY_TARGETS, MILESTONES, _op,
+    Conflict, Pending, Unavailable, OPEN, LEGACY_TARGETS, MILESTONES, _op, JobSnapshot, LOCAL_OVERLAY_ID_BASE, DIGEST_RE, canonical_url,
 )
 
+class ManualSnapshot(JobSnapshot):
+    @classmethod
+    def from_job(cls, job):
+        if job.source != "manual-url":
+            return JobSnapshot.from_canonical_job(job)
+        if type(job.id) is not int or not LOCAL_OVERLAY_ID_BASE < job.id < 10**18:
+            raise Conflict("Unsupported local job identity.")
+        return cls._from_job(job)
+
+    def identity(self):
+        if type(self.job_id) is not int or not LOCAL_OVERLAY_ID_BASE < self.job_id < 10**18 or self.source != "manual-url":
+            raise Conflict("Unsupported local job identity.")
+        if not isinstance(self.url, str) or len(self.url) > 4096 or not DIGEST_RE.fullmatch(self.content_sha256):
+            raise Conflict("Unsupported local job content.")
+        parts = urlsplit(self.url)
+        if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or any(ord(c)<32 for c in self.url):
+            raise Conflict("Unsupported local job URL.")
+        return sha256(json.dumps([self.job_id, self.source, canonical_url(self.url)],separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
+
+
+MANUAL_MILESTONES = MILESTONES | {"message_sent"}
 MANUAL_DB = "manual-applications-v1.sqlite3"
 APP_ID = 0x414A4D31
 
@@ -19,16 +43,17 @@ def _now():
 class ManualRecord:
     artifact_id: str  # existing UI record identifier, not a PDF artifact
     confirmed_at: str
+    message_sent_at: str | None
     contact_replied_at: str | None
     referral_email_received_at: str | None
     revision: int
 
     @property
     def stage(self):
-        return 3 if self.referral_email_received_at else 2 if self.contact_replied_at else 1
+        return sum(bool(v) for v in (self.message_sent_at, self.contact_replied_at, self.referral_email_received_at))
 
 def _record(row):
-    return ManualRecord(row["operation_id"], row["confirmed_at"],
+    return ManualRecord(row["operation_id"], row["confirmed_at"], row["message_sent_at"],
                         row["contact_replied_at"], row["referral_email_received_at"], row["revision"])
 
 def _sidecars(path):
@@ -50,7 +75,7 @@ def reject_other_records(root, guard, *, paid):
         expected = {"artifacts", "confirmations"} if paid else {"manual_applications"}
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         appid = 0x414A4F42 if paid else APP_ID
-        if tables != expected or db.execute("PRAGMA application_id").fetchone()[0] != appid or db.execute("PRAGMA user_version").fetchone()[0] != 1:
+        if tables != expected or db.execute("PRAGMA application_id").fetchone()[0] != appid or db.execute("PRAGMA user_version").fetchone()[0] not in ({1} if paid else {1, 2}):
             raise Unavailable("Other Apply storage format is unavailable.")
         # Fixed table names from the program, not user input.
         if any(db.execute("SELECT 1 FROM " + table + " LIMIT 1").fetchone() for table in expected):
@@ -68,19 +93,23 @@ class ManualApplyStore:
             tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if version == 0 and app_id == 0 and not tables:
                 db.execute(f"PRAGMA application_id={APP_ID}")
-                db.execute("PRAGMA user_version=1")
+                db.execute("PRAGMA user_version=2")
                 db.execute("""CREATE TABLE manual_applications (
                     operation_id TEXT PRIMARY KEY, job_key TEXT NOT NULL,
                     content_digest TEXT NOT NULL, expected_status TEXT NOT NULL,
                     state TEXT NOT NULL CHECK(state IN ('pending','confirmed','rejected')),
-                    confirmed_at TEXT, contact_replied_at TEXT,
+                    confirmed_at TEXT, message_sent_at TEXT, contact_replied_at TEXT,
                     referral_email_received_at TEXT,
                     revision INTEGER NOT NULL DEFAULT 0,
                     CHECK((state='confirmed')=(confirmed_at IS NOT NULL)),
                     CHECK(state='confirmed' OR (contact_replied_at IS NULL AND referral_email_received_at IS NULL)))""")
                 db.execute("""CREATE UNIQUE INDEX manual_active ON manual_applications(job_key)
                     WHERE state IN ('pending','confirmed')""")
-            elif version != 1 or app_id != APP_ID or tables != {"manual_applications"}:
+            elif version == 1 and app_id == APP_ID and tables == {"manual_applications"}:
+                db.execute("ALTER TABLE manual_applications ADD COLUMN message_sent_at TEXT")
+                db.execute("UPDATE manual_applications SET message_sent_at=confirmed_at WHERE state='confirmed'")
+                db.execute("PRAGMA user_version=2")
+            elif version != 2 or app_id != APP_ID or tables != {"manual_applications"}:
                 raise Unavailable("Unexpected manual Apply storage format.")
 
     @contextmanager
@@ -118,7 +147,7 @@ class ManualApplyStore:
     def workflow_visible(self, job):
         with self._transaction() as db:
             row = self._active(db, job.identity())
-            return row["state"] == "pending" if row else job.status in OPEN | {"applied"}
+            return not row and job.status in OPEN | {"applied"}
 
     def resume(self, job, *, read_job):
         with self._transaction() as db:
@@ -131,7 +160,7 @@ class ManualApplyStore:
             return {"state": "empty"}
 
     def confirm(self, job, operation_id, *, message_sent, read_job, compare_and_set):
-        if message_sent is not True:
+        if type(message_sent) is not bool:
             raise Conflict("Confirm that you sent the LinkedIn message manually.")
         key, operation_id = job.identity(), _op(operation_id)
         with self._transaction() as db:
@@ -154,6 +183,8 @@ class ManualApplyStore:
               (operation_id,job_key,content_digest,expected_status,state,confirmed_at)
               VALUES(?,?,?,?,?,?)""", (operation_id,key,job.content_sha256,job.status,
                 "confirmed" if already_applied else "pending", _now() if already_applied else None))
+            if message_sent:
+                db.execute("UPDATE manual_applications SET message_sent_at=? WHERE operation_id=?", (_now(), operation_id))
             if already_applied:
                 return _record(self._active(db, key))
         try:
@@ -201,7 +232,7 @@ class ManualApplyStore:
             return _record(row) if row and row["state"] == "confirmed" else None
 
     def record_milestone(self, job, operation_id, milestone, *, recorded, expected_revision, read_job):
-        if (milestone not in MILESTONES or type(recorded) is not bool or
+        if (milestone not in MANUAL_MILESTONES or type(recorded) is not bool or
                 type(expected_revision) is not int or expected_revision < 0 or job.status != "applied"):
             raise Conflict("Invalid manual milestone.")
         column = milestone + "_at"

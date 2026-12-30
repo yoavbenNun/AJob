@@ -2,6 +2,7 @@
 from datetime import datetime
 from src.applications.shared_apply import JobSnapshot, Unavailable
 from src.web.real_apply import RealApplyAdapter
+from src.applications.manual_apply import ManualSnapshot
 
 
 class ManualApplyAdapter(RealApplyAdapter):
@@ -10,7 +11,7 @@ class ManualApplyAdapter(RealApplyAdapter):
     def __init__(self, store, *, read_job, compare_and_set, available=True):
         super().__init__(store, read_job=read_job, compare_and_set=compare_and_set,
                          render=None, enabled=True, available=available,
-                         snapshot_from_job=JobSnapshot.from_canonical_job)
+                         snapshot_from_job=ManualSnapshot.from_job)
 
     def latest(self, job):
         if job.status != "applied" or not self.available:
@@ -22,9 +23,9 @@ class ManualApplyAdapter(RealApplyAdapter):
         if record is None:
             return None
         result = {key: getattr(record, key) for key in (
-            "artifact_id", "confirmed_at", "contact_replied_at",
+            "artifact_id", "confirmed_at", "message_sent_at", "contact_replied_at",
             "referral_email_received_at", "stage", "revision")}
-        for key in ("confirmed_at", "contact_replied_at", "referral_email_received_at"):
+        for key in ("confirmed_at", "message_sent_at", "contact_replied_at", "referral_email_received_at"):
             result[key + "_display"] = datetime.fromisoformat(result[key]).strftime("%d %b %Y, %H:%M UTC") if result[key] else None
         return result
 
@@ -50,7 +51,7 @@ class ManualApplyAdapter(RealApplyAdapter):
                 read_job=self.read_job)
             if bool(getattr(record, fields["milestone"] + "_at")) != (fields["recorded"] == "yes"):
                 raise ValueError("Milestone not verified")
-            return {"recorded": fields["milestone"], "checked": fields["recorded"] == "yes", "stage": record.stage}
+            return {"recorded": fields["milestone"], "checked": fields["recorded"] == "yes", "stage": record.stage, "revision": record.revision}
         raise ValueError("Unsupported manual action")
 
 
@@ -63,7 +64,7 @@ def compose_manual_apply(*, read_canonical_job, compare_and_set):
 
     def snapshot(job_id):
         job = read_canonical_job(job_id)
-        return JobSnapshot.from_canonical_job(job) if job is not None else None
+        return ManualSnapshot.from_job(job) if job is not None else None
 
     try:
         root = private_root()
