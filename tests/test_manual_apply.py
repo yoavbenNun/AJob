@@ -352,11 +352,17 @@ def test_mobile_card_controls_and_bottom_actions(setup,tmp_path,width,height,sch
                 assert control.evaluate("el => el.getBoundingClientRect().bottom <= el.closest('.job-list-item').querySelector('[data-manual-start]').getBoundingClientRect().top")
             grip=card.locator(".card-top-grip")
             assert grip.evaluate("el => {const g=el.getBoundingClientRect(),c=el.closest('.job').getBoundingClientRect(),t=el.parentElement.querySelector('.job-company').getBoundingClientRect(); return Math.abs(g.left+g.width/2-c.left-c.width/2)<2 && g.top>=c.top && g.bottom<=t.top && g.width>=44 && g.height>=44;}")
-            assert grip.evaluate("el => {const g=el.getBoundingClientRect(),b=el.closest('.job').querySelector('.card-corner-stage').getBoundingClientRect(); return g.right<=b.left || g.bottom<=b.top || b.bottom<=g.top;}")
+            assert grip.evaluate("el => {const g=el.getBoundingClientRect(),b=el.closest('.job').querySelector('.stage-chip').getBoundingClientRect(); return g.right<=b.left || g.bottom<=b.top || b.bottom<=g.top;}")
+            people=card.get_by_role("link",name="Find People on LinkedIn")
+            expect(people).to_have_count(1)
+            assert people.get_attribute("href").startswith("https://www.linkedin.com/search/results/people/")
+            assert people.evaluate("el=>{const p=el.getBoundingClientRect(),c=el.closest('.job').getBoundingClientRect(),r=el.closest('.card-company-row').getBoundingClientRect(),n=el.parentElement.querySelector('.job-company').getBoundingClientRect(),t=el.closest('.job-copy').querySelector('strong').getBoundingClientRect();return p.width>=44 && p.height>=44 && c.right-p.right<30 && Math.abs(p.right-r.right)<1 && n.right<=p.left && r.bottom<=t.top && el.contains(document.elementFromPoint(p.x+p.width/2,p.y+p.height/2));}")
+            assert card.locator(".job-badges .stage-chip").evaluate("el=>{const r=el.getBoundingClientRect(),t=el.closest('.job-copy').querySelector('strong').getBoundingClientRect();return r.top>=t.bottom;}")
+            assert card.locator(".card-footer-actions .job-quick-official").evaluate("el=>{const r=el.getBoundingClientRect();return r.width>=44 && r.height>=44 && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}")
             note_control=card.locator(".card-note")
             assert note_control.evaluate("el => {const n=el.getBoundingClientRect(),c=el.closest('.job').getBoundingClientRect();return c.right-n.right<30 && n.width>=44 && n.height>=44;}")
             dismiss=card.locator(".card-dismiss")
-            assert dismiss.evaluate("el=>{const d=el.getBoundingClientRect(),a=el.parentElement.querySelector('[data-manual-start]').getBoundingClientRect(); return a.right<=d.left && Math.abs(d.top-a.top)<1 && Math.abs(d.width-a.width)<1 && d.height>=44 && a.height>=44;}")
+            assert dismiss.evaluate("el=>{const d=el.getBoundingClientRect(),a=el.parentElement.querySelector('[data-manual-start]').getBoundingClientRect(); return a.right<=d.left && Math.abs(d.top-a.top)<1 && Math.abs(d.width*2-a.width)<1 && d.height>=44 && a.height>=44;}")
             # Native-style tinted capsules, distinct accessible colors, no
             # gradient or heavy visible border in either theme.
             for control in (button,dismiss):
