@@ -55,8 +55,14 @@ def test_desktop_scores_only_cards_and_domestic_counter_candidates(tmp_path, mon
     assert response.context["dashboard_stats"] == {
         "relevant": 2, "possible": 1, "new": 1, "reviewed": 0, "applied": 1,
     }
-    assert calls == {"Verified Student Role": 1, "Second Student Role": 1,
+    # Applied membership needs no fit computation until that card is rendered.
+    assert calls == {"Verified Student Role": 1,
                      "Confirm remaining studies": 1, "Unknown Hours": 1}
+    applied = client.get("/?relevance=applied")
+    assert [j.title for j in applied.context["jobs"]] == ["Second Student Role"]
+    assert len(applied.context["job_matches"]) >= 1
+    assert all(j.id in applied.context["job_matches"] for j in applied.context["jobs"])
+    assert calls["Second Student Role"] == 1
 
     response = client.get("/", params={"relevance": "possible"})
     assert [j.title for j in response.context["jobs"]] == ["Confirm remaining studies"]

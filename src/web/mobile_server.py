@@ -77,18 +77,21 @@ def main() -> int:
         real_apply = compose_real_apply(enabled=True,
             resume_directory=os.environ.get("AJOB_MOBILE_DESKTOP_RESUME_DIRECTORY"),
             read_canonical_job=jobs.get_current, compare_and_set=status_writer)
-    uvicorn.run(create_mobile_app(jobs, access, profile=profile, status_writer=status_writer,
-                                 real_apply=real_apply,
-                                 manual_views_path=views if views and views.is_file() else None,
-                                 shared_triage_path=shared,
-                                 notes_path=notes if notes and notes.is_file() else None,
-                                 manual_import_path=shared.with_name("manual_jobs.db") if shared else None,
+    try:
+        uvicorn.run(create_mobile_app(jobs, access, profile=profile, status_writer=status_writer,
+                                     real_apply=real_apply,
+                                     manual_views_path=views if views and views.is_file() else None,
+                                     shared_triage_path=shared,
+                                     notes_path=notes if notes and notes.is_file() else None,
+                                     manual_import_path=shared.with_name("manual_jobs.db") if shared else None,
 
-                                 source_health_path=os.environ.get("AJOB_SOURCE_HEALTH_PATH"),
-                                 source_health_postgres=(jobs.postgres_coverage_reader()
-                                                         if os.environ.get(POSTGRES_OPT_IN) == "1" else None)),
-                host="127.0.0.1", port=8002, proxy_headers=False, access_log=False,
-                ws="none", server_header=False, date_header=False)
+                                     source_health_path=os.environ.get("AJOB_SOURCE_HEALTH_PATH"),
+                                     source_health_postgres=(jobs.postgres_coverage_reader()
+                                                             if os.environ.get(POSTGRES_OPT_IN) == "1" else None)),
+                    host="127.0.0.1", port=8002, proxy_headers=False, access_log=False,
+                    ws="none", server_header=False, date_header=False)
+    finally:
+        jobs.close()
     return 0
 
 
