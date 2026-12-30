@@ -130,7 +130,7 @@
   <script src="{{ url_for('static', path='desktop-tab-notes.js' if desktop_cache else 'personal-notes.js') }}?v=20261230" defer></script>
   <div class="job-feedback" role="status" aria-live="polite" hidden><span></span><button type="button" class="undo-dismiss" hidden>Undo</button><button type="button" class="close-feedback" aria-label="Close notification">&#215;</button></div>
   <script src="{{ url_for('static', path='job-actions.js') }}?v=1" defer></script>
-  {% if desktop_triage %}<div class="triage-feedback" role="status" aria-live="polite" hidden><span></span><button type="button" class="triage-undo" hidden>Undo</button><button type="button" class="triage-close" aria-label="Close notification">&#215;</button></div><script src="{{ url_for('static', path='desktop-triage.js') }}?v=6" defer></script>{% endif %}
+  {% if desktop_triage %}<div class="triage-feedback" role="status" aria-live="polite" hidden><span></span><button type="button" class="triage-undo" hidden>Undo</button><button type="button" class="triage-close" aria-label="Close notification">&#215;</button></div><script src="{{ url_for('static', path='desktop-triage.js') }}?v=7" defer></script>{% endif %}
 {% if desktop_triage %}{% include '_desktop_status_toast.html' %}{% endif %}
 {% if desktop_apply_workflow %}{% include "_desktop_apply_dialog.html" %}{% endif %}
   {% if focused_desktop %}<script src="{{ url_for('static', path='desktop-focused.js') }}?v=3" defer></script>{% endif %}

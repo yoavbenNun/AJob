@@ -146,7 +146,7 @@ def _error(exc):
     return JSONResponse({"error": "apply_unavailable"}, status_code=503)
 
 
-def routes(adapter, *, origin, token):
+def routes(adapter, *, origin, token, desktop_guard=None):
     """Exact owner/origin is enforced by app boundary plus per-route form checks."""
     expected = {
         "resume": {"expected_status", "csrf_token"},
@@ -184,7 +184,13 @@ def routes(adapter, *, origin, token):
             pairs = parse_qsl(body.decode("utf-8"), strict_parsing=True, keep_blank_values=True,
                               errors="strict", max_num_fields=7)
             fields = dict(pairs)
-            if len(pairs) != len(expected[action]) or set(fields) != expected[action]:
+            allowed = expected[action]
+            guarded = desktop_guard is not None and manual and action == "confirm" and "expected_view" in fields
+            if guarded:
+                allowed = allowed | {"expected_view"}
+                if fields["expected_view"] not in {"", "relevant", "possible", "reviewed", "applied"}:
+                    return Response(status_code=400)
+            if len(pairs) != len(allowed) or set(fields) != allowed:
                 return Response(status_code=400)
             stage, csrf = fields["expected_status"], fields["csrf_token"]
             if stage not in _STATES or not csrf.isascii() or not hmac.compare_digest(csrf, token(job_id, stage)):
@@ -205,7 +211,8 @@ def routes(adapter, *, origin, token):
         except (UnicodeError, ValueError, KeyError):
             return Response(status_code=400)
         try:
-            return JSONResponse(await run_in_threadpool(adapter.perform, job_id, action, fields))
+            perform = desktop_guard if guarded else adapter.perform
+            return JSONResponse(await run_in_threadpool(perform, job_id, action, fields))
         except Exception as exc:
             return _error(exc)
 

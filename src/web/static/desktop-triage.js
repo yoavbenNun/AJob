@@ -30,6 +30,10 @@
   });
   async function dismiss(card, action, reason) {
     const fields = {action, csrf_token:card.dataset.triageCsrf};
+    if (document.querySelector("#desktop-tab-results")) {
+      fields.expected_status = action === "restore" ? "ignored" : card.dataset.status;
+      if (action === "dismiss") fields.expected_view = card.dataset.triageStage || "";
+    }
     if (reason) fields.reason = reason;
     write("start");
     try {
@@ -37,6 +41,7 @@
       method:'POST', credentials:'same-origin',
       body:new URLSearchParams(fields)
     });
+    if (r.status === 409) throw Error("This job changed. Refresh and try again.");
     const result = r.ok ? await r.json() : null;
     if (!result || result.status !== (action === 'dismiss' ? 'ignored' : card.dataset.status)) {
       throw Error(action === 'dismiss' ? 'Could not dismiss this job.' : 'Could not restore this job.');
@@ -173,7 +178,8 @@
           method: 'POST', credentials: 'same-origin',
           headers: {Accept: 'application/json'},
           body: new URLSearchParams({status: to,
-            expected_status: card.dataset.status, csrf_token: card.dataset.triageCsrf})
+            expected_status: card.dataset.status, csrf_token: card.dataset.triageCsrf,
+            ...(document.querySelector("#desktop-tab-results") ? {expected_view:from || ""} : {})})
         });
         if (!response.ok) {
           throw Error(response.status === 409 ? 'This job changed. Refresh and try again.' : 'Could not save the status. Please try again.');

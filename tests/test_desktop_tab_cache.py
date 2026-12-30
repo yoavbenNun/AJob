@@ -292,3 +292,71 @@ def test_desktop_batch_error_falls_back_to_existing_links(setup):
             expect(page.locator("#desktop-tab-results")).not_to_have_attribute("data-batch-ready","true")
         finally:
             browser.close()
+
+
+def test_cache_aware_actions_fail_closed_on_same_scalar_or_changed_status(setup):
+    fixture, _, stores, calls, read, _, desktop, mobile = setup
+    job_id = fixture.job_ids[0]
+    with TestClient(desktop,base_url="http://127.0.0.1:8001") as d, TestClient(
+            mobile,base_url=M,headers=OWNER,client=("127.0.0.1",52000)) as phone:
+        token = d.get(f"/jobs/{job_id}").context["csrf_token"]
+        batch = d.get("/?desktop_batch=true").json()
+        assert str(job_id) in ids(batch["views"]["relevant"]["html"])
+        def move_phone(stage, expected):
+            detail = phone.get(f"/jobs/{job_id}").text
+            csrf = re.search(r'<form class="detail-status[^>]+>\s*<input type="hidden" name="csrf_token" value="([^"]+)"',detail).group(1)
+            result = phone.post(f"/jobs/{job_id}/status", data={"status":stage,"expected":expected,"csrf_token":csrf},
+                headers={"origin":M},follow_redirects=False)
+            assert result.status_code == 303
+        move_phone("possible","new")
+        assert read(job_id).status=="new"
+        stale={"expected_status":"new","expected_view":"relevant","csrf_token":token}
+        assert d.post(f"/jobs/{job_id}/dismissal",data={**stale,"action":"dismiss"}).status_code==409
+        assert d.post(f"/jobs/{job_id}/status",data={**stale,"status":"reviewed"}).status_code==409
+        assert d.post(f"/jobs/{job_id}/apply/confirm",
+            data={**stale,"operation_id":"8"*32,"message_sent":"no"},
+            headers={"origin":"http://127.0.0.1:8001"}).status_code==409
+        assert read(job_id).status=="new" and stores[0].latest(read(job_id)) is None
+        move_phone("reviewed","new")
+        assert d.post(f"/jobs/{job_id}/dismissal",data={**stale,"action":"dismiss"}).status_code==409
+        assert read(job_id).status=="reviewed"
+        # Fresh cached dismissal and undo remain usable.
+        fresh={"expected_status":"reviewed","expected_view":"reviewed","csrf_token":token}
+        assert d.post(f"/jobs/{job_id}/dismissal",data={**fresh,"action":"dismiss"}).json()["status"]=="ignored"
+        assert d.post(f"/jobs/{job_id}/dismissal",data={"expected_status":"ignored","csrf_token":token,"action":"restore"}).json()["status"]=="reviewed"
+        assert read(job_id).status=="reviewed"
+        # Legacy callers still use their original request fields.
+        assert d.post(f"/jobs/{job_id}/dismissal",data={"csrf_token":token,"action":"dismiss"}).status_code==200
+        assert d.post(f"/jobs/{job_id}/dismissal",data={"csrf_token":token,"action":"restore"}).status_code==200
+        confirmed=d.post(f"/jobs/{job_id}/apply/confirm",data={**fresh,"operation_id":"9"*32,"message_sent":"no"},
+                        headers={"origin":"http://127.0.0.1:8001"})
+        assert confirmed.json()=={"status":"applied"}
+        assert read(job_id).status=="applied" and stores[0].latest(read(job_id)).stage==0
+
+
+def test_browser_stale_cached_dismiss_cannot_overwrite_phone_move(setup):
+    fixture,_,_,_,read,_,desktop,mobile=setup
+    job_id=fixture.job_ids[0]
+    with served(desktop,False) as origin,sync_playwright() as pw:
+        channel=os.environ.get("AJOB_TEST_BROWSER_CHANNEL")
+        if not channel and not Path(pw.chromium.executable_path).is_file():
+            pytest.skip("Chromium not installed")
+        browser=pw.chromium.launch(headless=True,channel=channel)
+        try:
+            page=browser.new_page(viewport={"width":1440,"height":900})
+            page.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
+            page.goto(origin)
+            expect(page.locator("#desktop-tab-results")).to_have_attribute("data-batch-ready","true")
+            page.locator(f'[data-focused-id="{job_id}"]').click()
+            with TestClient(mobile,base_url=M,headers=OWNER,client=("127.0.0.1",52000)) as phone:
+                detail=phone.get(f"/jobs/{job_id}").text
+                token=re.search(r'<form class="detail-status[^>]+>\s*<input type="hidden" name="csrf_token" value="([^"]+)"',detail).group(1)
+                assert phone.post(f"/jobs/{job_id}/status",data={"status":"reviewed","expected":"new","csrf_token":token},
+                    headers={"origin":M},follow_redirects=False).status_code==303
+            with page.expect_response(lambda r:"/dismissal" in r.url) as response:
+                page.locator(f'.job-card[data-job-id="{job_id}"] .triage-dismiss').click()
+            assert response.value.status==409
+            expect(page.locator(".triage-feedback")).to_contain_text("This job changed.")
+            assert read(job_id).status=="reviewed"
+        finally:
+            browser.close()

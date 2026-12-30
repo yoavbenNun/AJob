@@ -7,7 +7,7 @@ repository factory and matching remains in its existing domain service.
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 import hashlib
@@ -414,11 +414,33 @@ def create_app(
             return None
 
     app.state.desktop_apply_preview = desktop_apply_preview
+    def check_cached_view(job, expected_view):
+        if expected_view not in {"", "relevant", "possible", "reviewed", "applied"}:
+            raise HTTPException(status_code=400, detail="Invalid expected dashboard view")
+        if (detail_stage(job) or "") != expected_view:
+            raise HTTPException(status_code=409, detail="This job changed views. Refresh and try again.")
+
+    def perform_cached_apply(job_id, action, fields):
+        # Both desktop and shared mobile triage writes acquire this SQLite
+        # reservation before changing the manual bucket/canonical status.
+        from src.applications.shared_apply import Conflict
+        with dismissal_lock, closing(triage_connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            job = _get_job_or_404(repository, job_id)
+            try:
+                check_cached_view(job, fields.pop("expected_view"))
+            except HTTPException as error:
+                raise Conflict("This job changed views. Refresh and try again.") from error
+            return real_apply.perform(job_id, action, fields)
+
     app.state.real_apply = real_apply
     app.state.desktop_apply_workflow = real_apply or desktop_apply_preview
     if real_apply is not None:
         from src.web.real_apply import routes as real_routes
-        app.router.routes.extend(real_routes(real_apply, origin="http://127.0.0.1:8001", token=lambda job_id, expected: csrf_token))
+        app.router.routes.extend(real_routes(
+            real_apply, origin="http://127.0.0.1:8001", token=lambda job_id, expected: csrf_token,
+            desktop_guard=perform_cached_apply if triage_enabled and getattr(real_apply, "manual_only", False) else None,
+        ))
 
     def legacy_write(job_id, target, expected_status=None):
         if real_apply is None:
@@ -770,8 +792,22 @@ def create_app(
             return result
         # Serialize local history + cloud status changes; conditional updates also
         # protect against status edits by another dashboard process.
-        with dismissal_lock:
+        expected_values = form.getlist("expected_status")
+        expected_views = form.getlist("expected_view")
+        if expected_values and (len(expected_values) != 1 or expected_values[0] not in JOB_STATUSES):
+            raise HTTPException(status_code=400, detail="Invalid expected status")
+        if expected_views and (len(expected_views) != 1 or not expected_values or action != "dismiss" or not triage_enabled):
+            raise HTTPException(status_code=400, detail="Invalid expected view")
+        # Cache-aware dismissals reserve the same shared SQLite triage store as
+        # mobile view changes; legacy callers preserve their existing contract.
+        with dismissal_lock, closing(triage_connect()) if expected_views else nullcontext() as connection:
+            if expected_views:
+                connection.execute("BEGIN IMMEDIATE")
             job = _get_job_or_404(repository, job_id)
+            if expected_values and job.status != expected_values[0]:
+                raise HTTPException(status_code=409, detail="This job changed. Refresh and try again.")
+            if expected_views:
+                check_cached_view(job, expected_views[0])
             target = 'ignored'
             try:
                 if action == 'dismiss' and job.status != 'ignored':
@@ -1177,7 +1213,13 @@ def create_app(
                 raise HTTPException(status_code=400, detail="Missing current status")
             target = requested_status if requested_status in ("reviewed", "applied") else "new"
             with dismissal_lock, closing(triage_connect()) as connection, connection:
+                if "expected_view" in form:
+                    if len(form["expected_view"]) != 1:
+                        raise HTTPException(status_code=400, detail="Invalid expected view")
+                    connection.execute("BEGIN IMMEDIATE")
                 job = _get_job_or_404(repository, job_id)
+                if "expected_view" in form:
+                    check_cached_view(job, form["expected_view"][0])
                 if job.status != expected:
                     raise HTTPException(status_code=409, detail="This job changed. Refresh and try again.")
                 if target == "new":

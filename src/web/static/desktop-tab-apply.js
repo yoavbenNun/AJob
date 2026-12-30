@@ -12,7 +12,7 @@ async function start(el) {
  document.dispatchEvent(new CustomEvent("ajob:cache-write",{detail:"start"}));
  const notice=el.nextElementSibling;
  try {
-  const r=await post(el.dataset.jobId,"confirm",{expected_status:el.dataset.expectedStatus,csrf_token:el.dataset.csrf,operation_id:fresh(),message_sent:"no"});
+  const r=await post(el.dataset.jobId,"confirm",{expected_status:el.dataset.expectedStatus,csrf_token:el.dataset.csrf,operation_id:fresh(),message_sent:"no",expected_view:el.closest(".job-card")?.dataset.triageStage||""});
   if(r.status!=="applied") throw Error("Application status could not be verified.");
   if(location.pathname.startsWith("/jobs/")) location.reload();
   else location.assign(el.dataset.view==="mobile"?"/?view=applied":"/?relevance=applied&selected="+encodeURIComponent(el.dataset.jobId));
