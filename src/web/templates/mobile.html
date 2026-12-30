@@ -93,7 +93,7 @@
         {% endif %}
       </div>
       {% if shared_triage %}
-      {% if mobile_apply_workflow %}{% include "_mobile_apply_button.html" %}{% if mobile_apply_workflow.manual_only and job.status == "applied" %}{% set mobile_apply_record = mobile_apply_records.get(job.id) %}{% include "_mobile_apply_record.html" %}{% endif %}{% endif %}
+      {% if mobile_apply_workflow and mobile_apply_workflow.manual_only and job.status == "applied" %}{% set mobile_apply_record = mobile_apply_records.get(job.id) %}{% include "_mobile_apply_record.html" %}{% endif %}
       <div class="card-footer-actions">
         <div class="card-footer-start">
           {% if official %}<a class="job-quick job-quick-official" href="{{ official }}" rel="noopener noreferrer" aria-label="Open original posting"><span>Job post</span></a>{% endif %}
@@ -113,6 +113,7 @@
         <p class="card-note-status" role="status"></p>
         <div class="card-note-actions" hidden><button class="secondary-button card-note-cancel" type="button">Cancel</button><button class="primary-button" type="submit">Save</button></div>
       </form>{% endif %}
+      {% if mobile_apply_workflow %}{% include "_mobile_apply_button.html" %}{% endif %}
       {% endif %}
     </div></div></li>
   {% endfor %}

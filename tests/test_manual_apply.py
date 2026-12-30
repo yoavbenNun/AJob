@@ -56,7 +56,8 @@ def setup(tmp_path, monkeypatch):
         db.executemany("INSERT OR REPLACE INTO desktop_triage VALUES(?, 'relevant', NULL)",
                        [(jid,) for jid in fixture.job_ids[:2]])
     mobile = create_mobile_app(repo, MobileAccess(PREVIEW_HOST, PREVIEW_OWNER),
-        status_writer=cas, real_apply=mobile_adapter, shared_triage_path=shared, manual_import_path=tmp_path/"manual_jobs.db")
+        status_writer=cas, real_apply=mobile_adapter, shared_triage_path=shared, notes_path=tmp_path/"notes.db",
+        manual_import_path=tmp_path/"manual_jobs.db")
     return fixture, root, stores, calls, read, cas, desktop, mobile
 
 def _token(client, jid):
@@ -322,6 +323,92 @@ def test_homepage_select_second_row_and_applied_badges_both_layouts(setup):
             expect(card2.locator('[data-manual-toggle="referral_email_received"]')).to_have_attribute("aria-checked","true")
         finally:
             browser.close()
+
+@pytest.mark.parametrize("width,height,scheme", [(320,640,"dark"), (390,844,"light")])
+def test_mobile_apply_row_is_last_after_card_actions(setup,width,height,scheme):
+    fixture,root,stores,calls,read,cas,desktop,mobile=setup
+    first=fixture.job_ids[0]
+    with served(mobile,True) as origin, sync_playwright() as pw:
+        channel=os.environ.get("AJOB_TEST_BROWSER_CHANNEL")
+        if not channel and not Path(pw.chromium.executable_path).is_file():
+            pytest.skip("Chromium not installed")
+        browser=pw.chromium.launch(headless=True,channel=channel)
+        try:
+            phone=browser.new_page(viewport={"width":width,"height":height},
+                                   is_mobile=True,has_touch=True,color_scheme=scheme)
+            phone.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
+            phone.goto(origin+"/?view=matches")
+            card=phone.locator(".job-list-item").filter(has=phone.locator(f'a.job-detail-trigger[href="/jobs/{first}"]'))
+            button=card.locator("[data-manual-start]")
+            expect(button).to_be_enabled()
+            for selector in (".job-quick-official",".job-move-grip",".card-note",".card-dismiss"):
+                control=card.locator(selector)
+                expect(control).to_be_visible()
+                assert control.evaluate("el => !!(el.compareDocumentPosition(el.closest('.job-list-item').querySelector('[data-manual-start]')) & Node.DOCUMENT_POSITION_FOLLOWING)")
+                box=control.bounding_box()
+                assert box["y"] + box["height"] <= button.bounding_box()["y"]
+            assert button.evaluate("el => el.nextElementSibling.hasAttribute('data-manual-start-notice') && !el.nextElementSibling.nextElementSibling")
+            assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            card.locator(".card-note").click()
+            note=card.locator(".card-note-preview")
+            expect(note).to_be_visible()
+            expect(note.locator(".card-note-input")).to_be_enabled()
+            assert note.evaluate("el => el.getBoundingClientRect().bottom <= el.closest('.job-list-item').querySelector('[data-manual-start]').getBoundingClientRect().top")
+            button.click()
+            applied=phone.locator(".job-list-item").filter(has=phone.locator(f'a.job-detail-trigger[href="/jobs/{first}"]'))
+            expect(applied.locator("[data-manual-progress]")).to_be_visible()
+            expect(applied.locator("[data-manual-start]")).to_have_count(0)
+            expect(applied.locator("[data-manual-toggle]")).to_have_count(3)
+            assert applied.locator("[data-manual-progress]").bounding_box()["y"] < applied.locator(".card-footer-actions").bounding_box()["y"]
+            assert calls==[(first,"applied","new")]
+        finally:
+            browser.close()
+
+
+def test_mobile_detail_back_uses_current_status_tab(setup):
+    from src.models import JobPosting
+    fixture,root,stores,calls,read,cas,desktop,mobile=setup
+    first=fixture.job_ids[0]
+    unassigned=fixture.repository.save(JobPosting(
+        "Operations Coordinator", "Example Robotics", "Tel Aviv, Israel",
+        "https://example.test/independent-role", description="Synthetic listing.",
+        source="synthetic", status="new", is_relevant=False))
+    with served(mobile,True) as origin, sync_playwright() as pw:
+        channel=os.environ.get("AJOB_TEST_BROWSER_CHANNEL")
+        if not channel and not Path(pw.chromium.executable_path).is_file():
+            pytest.skip("Chromium not installed")
+        browser=pw.chromium.launch(headless=True,channel=channel)
+        try:
+            phone=browser.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+            phone.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
+            back=phone.locator(".back-link")
+            job_link=phone.locator(f'a.job-detail-trigger[href="/jobs/{first}"]')
+            def check_back(view,label,link):
+                expect(back).to_have_attribute("href",f"/?view={view}")
+                expect(back).to_contain_text(label)
+                back.tap()
+                expect(phone).to_have_url(f"{origin}/?view={view}")
+                expect(link).to_be_visible()
+                expect(phone.locator(f'.view-tab[aria-current="page"]') if view!="all" else phone.locator("[data-all-discoveries]")).to_have_attribute("aria-current","page")
+            response=phone.goto(f"{origin}/jobs/{first}?return_to=https://evil.test")
+            assert response.headers["cache-control"]=="no-store"
+            check_back("matches","Relevant Roles",job_link)
+            job_link.tap()
+            phone.locator('.detail-status button[value="possible"]').tap()
+            check_back("possible","Needs Review",job_link)
+            job_link.tap()
+            phone.locator('.detail-status button[value="reviewed"]').tap()
+            check_back("reviewed","Reviewed",job_link)
+            job_link.tap()
+            phone.locator("[data-manual-start]").tap()
+            expect(phone.locator("[data-manual-progress]")).to_be_visible()
+            check_back("applied","Applied",job_link)
+            phone.goto(f"{origin}/jobs/{unassigned}")
+            check_back("all","All Discoveries",phone.locator(f'a.job-detail-trigger[href="/jobs/{unassigned}"]'))
+            assert calls==[(first,"new","new"),(first,"reviewed","new"),(first,"applied","reviewed")]
+        finally:
+            browser.close()
+
 
 def test_manual_overlay_apply_and_sync(setup,monkeypatch):
     fixture,root,stores,calls,read,cas,desktop,mobile=setup
