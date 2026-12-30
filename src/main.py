@@ -565,6 +565,8 @@ def _match_payload(job, result, commute, overall_eligible) -> dict:
 def _cloud_recommendations(
     summary,
 ) -> tuple[EmailJobRecommendation, ...] | RecommendationUnavailable | None:
+    from src.matching.stage_a_decisions import PROVIDER_ONLY_SOURCE
+    from src.notifications.goozali import CREDIT
     if stage_a_enabled():
         items = []
         for job in summary.new_jobs:
@@ -578,6 +580,7 @@ def _cloud_recommendations(
                 eligibility_status=("student_eligible" if classification == "relevant"
                                     else "potentially_eligible"),
                 eligibility_reason=stage_a_reason(job),
+                source_credit=CREDIT if job.source in (PROVIDER_ONLY_SOURCE, CREDIT) else "",
             ))
         return tuple(items)
     encoded = os.getenv("CANDIDATE_PROFILE_JSON", "").strip()
@@ -594,6 +597,8 @@ def _cloud_recommendations(
                    recommended=0, exclusion_counts_overlap=True,
                    eligibility_by_status=dict(student_eligible=0, potentially_eligible=0, ineligible=0))
     for job in summary.new_jobs:
+        if job.source == PROVIDER_ONLY_SOURCE:
+            continue
         result = match_resume_to_job(profile, job)
         destination = resolve_job_destination(job.location, job.description)
         location = classify_job_location(destination)

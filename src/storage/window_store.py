@@ -366,7 +366,12 @@ class WindowStore(ScanStore):
                 notification_attempts=lease['attempts'] if lease else 0,
                 retry_exhausted=bool((lease and lease['attempts'] >= 3 and lease['state'] == 'failed') or (row and row['attempts'] >= 2 and state in {'failed','partial'})),
                 failure_reason=('DeliveryLeaseExpired' if expired_delivery else 'ScanLeaseExpired' if expired_scan else row['error_type'] if row else 'NotObserved' if state == 'failed' else '') or (batch['error_type'] if batch else '')))
+        from src.storage.provider_quota import provider_reports
+        providers = provider_reports(self)
         for row in rows:
+            provider = providers.get(row['slot'])
+            if provider is not None:
+                row['provider_discovery'] = provider
             row['outcome'] = window_outcome(row, self.clock())
             row['alert_scope'] = window_alert_scope(row, self.clock())
             row['recovery_planned'] = row['outcome'] == 'PARTIAL_RECOVERABLE'

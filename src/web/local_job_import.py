@@ -225,12 +225,32 @@ class LocalJobs:
         with closing(self._db()) as db:
             return [self._job(row) for row in db.execute("SELECT * FROM local_jobs")]
 
+    def _coalesced(self, upstream):
+        from src.matching.stage_a_decisions import PROVIDER_ONLY_SOURCE
+        from src.notifications.provider_job_identity import trusted_provider_job_identity
+        manual = self._all()
+        if not manual:
+            return list(upstream)
+        identities = {identity.key for job in manual
+                      if (identity := trusted_provider_job_identity(job.company, job.job_url)) is not None}
+        urls = {job.job_url for job in manual}
+        visible = []
+        for job in upstream:
+            if job.source == PROVIDER_ONLY_SOURCE:
+                identity = trusted_provider_job_identity(job.company, job.job_url)
+                if job.job_url in urls or (identity is not None and identity.key in identities):
+                    # Display the previously imported local job and preserve
+                    # its local identity, status and notes; no storage updates.
+                    continue
+            visible.append(job)
+        return [*visible, *manual]
+
     def list_all(self):
-        return [*self.upstream.list_all(), *self._all()]
+        return self._coalesced(self.upstream.list_all())
 
     def list_current(self):
         reader = getattr(self.upstream, "list_current", self.upstream.list_all)
-        return [*reader(), *self._all()]
+        return self._coalesced(reader())
 
     def get_by_id(self, job_id):
         return self._get(job_id, self.upstream.get_by_id)
