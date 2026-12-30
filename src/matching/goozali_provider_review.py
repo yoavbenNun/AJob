@@ -86,6 +86,27 @@ _FULL_TIME_METADATA = re.compile(
 )
 
 
+# Additional *current-role obligations* for provider-only full details. Do
+# not treat an isolated mention of full-time employment after graduation
+# or an optional future conversion as a present schedule requirement.
+_PROVIDER_FULL_TIME_OBLIGATION = re.compile(
+    r"\b(?:time type|employment type|job type|(?:work(?:ing)? )?schedule)\s*:\s*full[-\s]+time\b"
+    r"|\bfull[-\s]+time\s+work\s+only\b"
+    r"|\b(?:this|the|our)\s+(?:internship|role|position|job|student position)"
+    r"\s+(?:requires?|follows?|demands?|is|will be)\s+(?:(?:on|under)\s+)?(?:an?\s+)?"
+    r"full[-\s]+time\s+(?:employment|schedule|basis|commitment)\b"
+    r"|\b(?:interns?|students?|applicants?|candidates?|you)\s+must\s+be\s+full[-\s]+time\b"
+    r"|\bfull[-\s]+time\s+(?:employment|schedule|basis|commitment)\s+(?:is\s+)?required\b"
+    r"|\b(?:work(?:ing)? )?schedule\s+is\s+full[-\s]+time\b",
+    re.I,
+)
+
+
+def _explicit_provider_full_time(body: str) -> bool:
+    return bool(_FULL_TIME_OR_NO_PART_TIME.search(body.casefold())
+                or _PROVIDER_FULL_TIME_OBLIGATION.search(body))
+
+
 def _normalized_text(value: str) -> str:
     return " ".join(value.split())
 
@@ -155,9 +176,8 @@ def provider_detail_worthy(hint, *, resolve_identity) -> bool:
         body = "\n".join((title, job.description, job.requirements)).casefold()
         return not (_SENIOR_TITLE.search(title) or hebrew_senior_title(title)
                     or _STUDENT_CONTRADICTION.search(body)
-                    or _FULL_TIME_OR_NO_PART_TIME.search(body)
-                    or requires_prior_work_experience(job)
-                    or re.search(r"\bfull[-\s]+time\s+work\s+only\b", body))
+                    or _explicit_provider_full_time(body)
+                    or requires_prior_work_experience(job))
     except (AttributeError, TypeError, ValueError):
         return False
 
@@ -230,9 +250,7 @@ def decide_provider_review(
     if (
         (_FULL_TIME_METADATA.search(evidence.employment_type)
          and " ".join(evidence.employment_type.casefold().split()) != "full time")
-        or _FULL_TIME_OR_NO_PART_TIME.search(body)
-        or re.search(r"\b(?:time type|employment type|job type)\s*:\s*full[-\s]+time\b"
-                     r"|\bfull[-\s]+time\s+work\s+only\b", body, re.I)
+        or _explicit_provider_full_time(body)
         or _SENIOR_TITLE.search(title)
         or hebrew_senior_title(title)
         or hebrew_student_title_conflict(title, description, requirements)

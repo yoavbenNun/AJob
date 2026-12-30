@@ -192,3 +192,35 @@ def test_full_time_label_alone_uncertain_after_exact_full_detail(title):
     assert run(replace(evidence, about_role="Full-time position. Develop Python services."))[0]=="excluded"
     assert run(replace(evidence, about_role="Employment type: Full Time. Develop Python services."))[0]=="excluded"
     assert run(replace(evidence, about_role="We offer 40 hours per week. Develop Python services."))[0]=="excluded"
+
+
+@pytest.mark.parametrize("statement", [
+    "This internship requires full-time employment.",
+    "This internship follows a full-time schedule.",
+    "Interns must be full-time.",
+    "Full-time employment is required.",
+    "Schedule: Full time.",
+    "This position is on a full-time basis.",
+    "This internship requires a full-time commitment.",
+    "The working schedule is full-time.",
+    "Candidates must be available on a full-time basis.",
+])
+def test_provider_only_explicit_current_full_time_obligation_is_excluded(statement):
+    from src.matching.goozali_provider_review import provider_detail_worthy
+    base = Evidence(employment_type="Full Time")
+    evidence = replace(base, about_role=base.about_role + " " + statement)
+    assert run(evidence)[0] == "excluded"
+    assert not provider_detail_worthy(evidence, resolve_identity=resolver)
+
+
+@pytest.mark.parametrize("statement", [
+    "After graduation, there may be a path to full-time employment.",
+    "The internship offers an optional opportunity for full-time employment after graduation.",
+    "A future full-time schedule may be available after completing your studies.",
+])
+def test_provider_only_future_optional_full_time_mention_is_not_current_obligation(statement):
+    from src.matching.goozali_provider_review import provider_detail_worthy
+    base = Evidence(employment_type="Full Time")
+    evidence = replace(base, about_role=base.about_role + " " + statement)
+    assert provider_detail_worthy(evidence, resolve_identity=resolver)
+    assert run(evidence) == MISSING_DETAIL
