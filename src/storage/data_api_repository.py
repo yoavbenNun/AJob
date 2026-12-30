@@ -41,24 +41,35 @@ class DataApiJobRepository:
 
     verify_schema = initialize
 
-    def list_all(self):
-        jobs, after = [], 0
+    _page_size = 200
+    _page_limit = 100
+
+    def _read_page(self, after):
+        rows = self.client.rpc('ajob_jobs', {'p_after_id': after, 'p_limit': self._page_size})
+        if not isinstance(rows, list) or len(rows) > self._page_size:
+            raise RuntimeError('Invalid dashboard API page')
+        page = [self._map_job(row) for row in rows]
+        if any(job is None or job.id <= after for job in page):
+            raise RuntimeError('Invalid dashboard API cursor')
+        ids = [job.id for job in page]
+        if ids != sorted(set(ids)):
+            raise RuntimeError('Invalid dashboard API ordering')
+        return page
+
+    def _list_all_pages(self):
+        jobs, after, cursors = [], 0, []
         # Finite reads; hitting the bound fails rather than silently losing rows.
-        for _ in range(100):
-            rows = self.client.rpc('ajob_jobs', {'p_after_id': after, 'p_limit': 200})
-            if not isinstance(rows, list) or len(rows) > 200:
-                raise RuntimeError('Invalid dashboard API page')
-            page = [self._map_job(row) for row in rows]
-            if any(job is None or job.id <= after for job in page):
-                raise RuntimeError('Invalid dashboard API cursor')
-            ids = [job.id for job in page]
-            if ids != sorted(set(ids)):
-                raise RuntimeError('Invalid dashboard API ordering')
+        for _ in range(self._page_limit):
+            page = self._read_page(after)
+            cursors.append(after)
             jobs.extend(page)
-            if len(page) < 200:
-                return jobs
+            if len(page) < self._page_size:
+                return jobs, tuple(cursors)
             after = page[-1].id
         raise RuntimeError('Dashboard API read limit exceeded')
+
+    def list_all(self):
+        return self._list_all_pages()[0]
 
     def get_by_id(self, job_id):
         return self._map_job(self.client.rpc('ajob_job', {'p_job_id': _identifier(job_id)}))
