@@ -521,18 +521,15 @@ input[type="submit"]:is(:active, [data-press-feedback]):not(:focus-visible) { ou
   }
 }
 
-/* The move handle sits at top center, with the existing people/status controls. */
-.results--shared .job-company, .results--shared .job-copy > strong {
-  display:block; padding-inline-end:2.65rem;
+/* Keep the existing center grip independent of the company row and full-width title. */
+.results--shared .card-company-row {
+  display:flex; align-items:center; justify-content:space-between;
+  min-width:0; gap:.4rem; direction:ltr;
 }
-.results--shared .card-corner-stage {
-  position:absolute; top:.6rem; right:.55rem;
+.results--shared .card-company-row .job-company {
+  display:block; min-width:0; flex:1; overflow-wrap:anywhere;
 }
-.results--shared .card-badge-people { display:inline-flex; }
-.results--shared .job-company {
-  box-sizing:border-box; padding-inline-end:6.5rem;
-}
-.results--shared .job-copy > strong { padding-inline-end:0; }
+.results--shared .card-company-people { flex:0 0 44px; z-index:1; }
 .results--shared .job-chips { display:block; }
 .results--shared .job-badges { flex-wrap:wrap; }
 .results--shared .job-extra-chip { display:inline-flex; }
@@ -557,7 +554,7 @@ input[type="submit"]:is(:active, [data-press-feedback]):not(:focus-visible) { ou
   gap:.38rem; align-items:center;
 }
 .card-bottom-actions:has(.card-dismiss):has(.mobile-apply-open) {
-  grid-template-columns:repeat(2,minmax(0,1fr));
+  grid-template-columns:minmax(0,2fr) minmax(0,1fr);
 }
 .card-bottom-actions:not(:has(button)) { display:none; }
 .card-bottom-actions > .mobile-apply-open,
