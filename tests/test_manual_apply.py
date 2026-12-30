@@ -56,7 +56,7 @@ def setup(tmp_path, monkeypatch):
         db.executemany("INSERT OR REPLACE INTO desktop_triage VALUES(?, 'relevant', NULL)",
                        [(jid,) for jid in fixture.job_ids[:2]])
     mobile = create_mobile_app(repo, MobileAccess(PREVIEW_HOST, PREVIEW_OWNER),
-        status_writer=cas, real_apply=mobile_adapter, shared_triage_path=shared)
+        status_writer=cas, real_apply=mobile_adapter, shared_triage_path=shared, manual_import_path=tmp_path/"manual_jobs.db")
     return fixture, root, stores, calls, read, cas, desktop, mobile
 
 def _token(client, jid):
@@ -71,9 +71,9 @@ def test_manual_routes_cross_device_no_paid_or_contact(setup):
         detail=client.get(f"/jobs/{jid}")
         assert detail.status_code==200
         html=detail.text
-        assert 'data-apply-mode="manual"' in html
+        assert "data-manual-start" in html and "Track progress" not in html
         assert 'name="contact"' not in html and "Generate Tailored CV" not in html and "Download PDF" not in html
-        assert "I sent the LinkedIn message manually" in html
+        assert "data-manual-toggle" not in html
     path=f"/jobs/{jid}/apply"
     fields={"operation_id":"1"*32,"message_sent":"yes","expected_status":"new","csrf_token":_token(d,jid)}
     assert d.post(path+"/generate",data=fields,headers={"origin":D}).status_code==404
@@ -81,14 +81,14 @@ def test_manual_routes_cross_device_no_paid_or_contact(setup):
     assert m.post(path+"/generate",data=fields,headers={"origin":M}).status_code in (403,404)
     assert m.get(path+"/pdf/"+"1"*32).status_code in (403,404)
     assert d.post(path+"/confirm",data={**fields,"contact":"Not allowed"},headers={"origin":D}).status_code==400
-    assert d.post(path+"/confirm",data={**fields,"message_sent":"no"},headers={"origin":D}).status_code==400
+    assert d.post(path+"/confirm",data={**fields,"message_sent":"invalid"},headers={"origin":D}).status_code==400
     assert d.post(path+"/confirm",data=fields,headers={"origin":"https://evil.test"}).status_code==403
     assert d.post(path+"/confirm",data={**fields,"csrf_token":"bad"},headers={"origin":D}).status_code==403
     assert d.post(f"/jobs/{jid}/status",data={"status":"applied","expected_status":"new","csrf_token":fields["csrf_token"]},headers={"origin":D}).status_code==403
     assert d.post(path+"/confirm",data=fields,headers={"origin":D}).json()=={"status":"applied"}
     assert d.post(path+"/confirm",data=fields,headers={"origin":D}).json()=={"status":"applied"}
     assert calls==[(jid,"applied","new")]
-    assert "Stage 1" in m.get(f"/jobs/{jid}").text
+    assert m.get(f"/jobs/{jid}").text.count('role="checkbox" aria-checked="true"') == 1
     for name in ("contact_replied","referral_email_received"):
         revision=stores[0].latest(read(jid)).revision
         body={"artifact_id":"1"*32,"expected_status":"applied","csrf_token":_token(m,jid),
@@ -96,12 +96,12 @@ def test_manual_routes_cross_device_no_paid_or_contact(setup):
         assert m.post(path+"/milestone",data=body,headers={"origin":M}).status_code==200
         assert m.post(path+"/milestone",data=body,headers={"origin":M}).status_code==409
     assert stores[0].latest(read(jid)).stage==3
-    assert "Stage 3" in d.get(f"/jobs/{jid}").text
+    assert d.get(f"/jobs/{jid}").text.count('role="checkbox" aria-checked="true"') == 3
     record=stores[0].latest(read(jid))
     body={"artifact_id":record.artifact_id,"expected_status":"applied","csrf_token":_token(d,jid),
           "milestone":"referral_email_received","recorded":"no","expected_revision":str(record.revision)}
     assert d.post(path+"/milestone",data=body,headers={"origin":D}).json()["stage"]==2
-    assert "Stage 2" in m.get(f"/jobs/{jid}").text
+    assert m.get(f"/jobs/{jid}").text.count('role="checkbox" aria-checked="true"') == 2
     assert d.post(f"/jobs/{jid}/status",data={"status":"reviewed","expected_status":"applied","csrf_token":_token(d,jid)},headers={"origin":D}).status_code==409
     assert not (root/"applications-v1.sqlite3").exists()
     assert not (root/"openai-budget.sqlite3").exists()
@@ -184,29 +184,22 @@ def test_manual_apply_browser_both_layouts(setup,mobile):
             pytest.skip("Chromium not installed")
         browser=pw.chromium.launch(headless=True,channel=channel)
         try:
-            page=browser.new_page(viewport={"width":390,"height":844} if mobile else {"width":1440,"height":900},
-                is_mobile=mobile,has_touch=mobile)
+            page=browser.new_page(viewport={"width":320,"height":640} if mobile else {"width":1440,"height":900},
+                is_mobile=mobile,has_touch=mobile,color_scheme="dark" if mobile else "light")
             page.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
             page.goto(f"{origin}/jobs/{first}")
-            page.locator("[data-mobile-apply-open]" if mobile else "[data-desktop-apply-open]").click()
-            dialog=page.locator('[data-apply-mode="manual"]')
-            expect(dialog).to_be_visible()
-            expect(dialog.locator("[data-manual-confirm]")).to_be_disabled()
-            expect(dialog.locator('input[name="message_sent"]')).to_be_enabled()
-            expect(dialog.get_by_role("textbox")).to_have_count(0)
-            expect(dialog.get_by_text("Generate Tailored CV")).to_have_count(0)
-            dialog.locator('input[name="message_sent"]').check()
-            dialog.locator("[data-manual-confirm]").click()
+            page.locator("[data-manual-start]").click()
             expect(page.locator("[data-manual-progress]")).to_be_visible()
-            expect(page.locator("[data-manual-progress]")).to_contain_text("Stage 1")
-            page.locator('[data-manual-toggle="contact_replied"]').click()
-            expect(page.locator("[data-manual-progress]")).to_contain_text("Stage 2")
-            page.locator('[data-manual-toggle="referral_email_received"]').click()
-            expect(page.locator("[data-manual-progress]")).to_contain_text("Stage 3")
-            page.locator('[data-manual-toggle="referral_email_received"]').click()
-            expect(page.locator("[data-manual-progress]")).to_contain_text("Stage 2")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            expect(page.locator('[data-manual-toggle][aria-checked="true"]')).to_have_count(0)
+            for key in ("referral_email_received", "message_sent", "contact_replied"):
+                page.locator(f'[data-manual-toggle="{key}"]').click()
+            expect(page.locator('[data-manual-toggle][aria-checked="true"]')).to_have_count(3)
+            expect(page.locator("[data-manual-progress-notice]")).to_have_text("Saved")
+            page.locator('[data-manual-toggle="message_sent"]').click()
+            expect(page.locator("[data-manual-progress]")).to_have_attribute("data-revision","4")
             page.reload()
-            expect(page.locator("[data-manual-progress]")).to_contain_text("Stage 2")
+            expect(page.locator('[data-manual-toggle][aria-checked="true"]')).to_have_count(2)
             assert "Download PDF" not in page.content()
             assert calls==[(first,"applied","new")]
         finally: browser.close()
@@ -269,29 +262,53 @@ def test_homepage_select_second_row_and_applied_badges_both_layouts(setup):
             expect(rows.nth(1)).to_have_attribute("aria-current","true")
             card=page.locator(f'.job-card[data-job-id="{second}"]')
             expect(card).to_have_attribute("data-focused-active","")
-            card.locator("[data-desktop-apply-open]").click()
-            dialog=page.locator('[data-apply-mode="manual"]')
-            expect(dialog.locator(".desktop-apply-job")).to_have_text(fixture.repository.get_by_id(second).title)
-            expect(dialog.locator('input[name="message_sent"]')).to_be_enabled()
-            dialog.locator('input[name="message_sent"]').check()
-            dialog.locator("[data-manual-confirm]").click()
-            expect(page.locator("[data-manual-progress]")).to_contain_text("Stage 1")
+            card.locator("[data-manual-start]").click()
+            expect(page.locator(f'.job-card[data-job-id="{second}"] [data-manual-progress]')).to_be_visible()
             assert read(second).status=="applied" and read(first).status=="new"
             assert calls==[(second,"applied","new")]
+            page.wait_for_load_state("domcontentloaded")
             page.locator('[data-manual-toggle="referral_email_received"]').click()
-            expect(page.locator("[data-manual-progress]")).to_contain_text("Stage 3")
+            expect(page.locator("[data-manual-progress-notice]")).to_have_text("Saved")
             phone.goto(mobile_origin+f"/jobs/{first}")
-            phone.locator("[data-mobile-apply-open]").click()
-            dialog=phone.locator('[data-apply-mode="manual"]')
-            expect(dialog.locator('input[name="message_sent"]')).to_be_enabled()
-            dialog.locator('input[name="message_sent"]').check()
-            dialog.locator("[data-manual-confirm]").click()
-            expect(phone.locator("[data-manual-progress]")).to_contain_text("Stage 1")
-            page.goto(origin+"/?relevance=applied")
+            phone.locator("[data-manual-start]").click()
+            expect(phone.locator("[data-manual-progress]")).to_be_visible()
             phone.goto(mobile_origin+"/?view=applied")
-            for jid,stage in ((first,1),(second,3)):
-                expect(page.locator(f'.focused-row[data-focused-id="{jid}"] [data-focused-row-stage]')).to_have_text(f"Stage {stage}")
-                expect(page.locator(f'.job-card[data-job-id="{jid}"] [data-apply-stage]')).to_have_text(f"Stage {stage}")
-                expect(phone.locator(".job-list-item").filter(has=phone.locator(f'a.job-detail-trigger[href="/jobs/{jid}"]')).locator(".mobile-apply-progress")).to_have_text(f"Stage {stage}")
+            card2=phone.locator(".job-list-item").filter(has=phone.locator(f'a.job-detail-trigger[href="/jobs/{second}"]'))
+            expect(card2.locator('[data-manual-toggle="referral_email_received"]')).to_have_attribute("aria-checked","true")
         finally:
             browser.close()
+
+def test_manual_overlay_apply_and_sync(setup):
+    fixture,root,stores,calls,read,cas,desktop,mobile=setup
+    from src.web.local_job_import import LocalJobs
+    local = LocalJobs(fixture.repository, root.parent/"manual_jobs.db")
+    with closing(local._db()) as db, db:
+        db.execute("INSERT INTO local_jobs VALUES(1,?,?,?,?,?,?,?,?)", ("https://example.test/jobs/123","Local test role","TEST","Tel Aviv","Synthetic details","Python","2026-12-01T00:00:00+00:00","new"))
+    jid=4_000_000_000_001
+    d=TestClient(desktop,base_url=D)
+    m=TestClient(mobile,base_url=M,headers=OWNER,client=("127.0.0.1",52000))
+    assert "data-manual-start" in d.get(f"/jobs/{jid}").text
+    assert "data-manual-start" in m.get(f"/jobs/{jid}").text
+    path=f"/jobs/{jid}/apply"
+    fields={"operation_id":"8"*32,"message_sent":"no","expected_status":"new","csrf_token":_token(d,jid)}
+    assert d.post(path+"/confirm",data=fields,headers={"origin":D}).json()=={"status":"applied"}
+    assert local.get_by_id(jid).status=="applied" and calls==[]
+    body={"artifact_id":"8"*32,"expected_status":"applied","csrf_token":_token(m,jid),"milestone":"referral_email_received","recorded":"yes","expected_revision":"0"}
+    assert m.post(path+"/milestone",data=body,headers={"origin":M}).json()["revision"]==1
+    html=d.get(f"/jobs/{jid}").text
+    assert 'data-manual-toggle="message_sent" role="checkbox" aria-checked="false"' in html
+    assert 'data-manual-toggle="referral_email_received" role="checkbox" aria-checked="true"' in html
+
+def test_legacy_v1_migration_preserves_sent_attestation(tmp_path):
+    root=tmp_path/"legacy"; root.mkdir()
+    from src.applications.manual_apply import APP_ID
+    with closing(sqlite3.connect(root/MANUAL_DB)) as db, db:
+        db.execute(f"PRAGMA application_id={APP_ID}")
+        db.execute("PRAGMA user_version=1")
+        db.execute("""CREATE TABLE manual_applications(operation_id TEXT PRIMARY KEY,job_key TEXT,content_digest TEXT,
+            expected_status TEXT,state TEXT,confirmed_at TEXT,contact_replied_at TEXT,referral_email_received_at TEXT,revision INTEGER)""")
+        db.execute("INSERT INTO manual_applications VALUES(?,?,?,?,?,?,?,?,?)",("a"*32,"key","digest","new","confirmed","2026-01-01T00:00:00+00:00",None,None,7))
+    ManualApplyStore(root,lambda _:None)
+    with closing(sqlite3.connect(root/MANUAL_DB)) as db:
+        assert db.execute("PRAGMA user_version").fetchone()==(2,)
+        assert db.execute("SELECT message_sent_at,revision FROM manual_applications").fetchone()==("2026-01-01T00:00:00+00:00",7)

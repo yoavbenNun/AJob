@@ -1,0 +1,11 @@
+
+.manual-circle-progress{margin:.65rem 0;padding:.6rem 0;color:inherit}
+.manual-circle-track{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));position:relative;gap:.25rem;max-width:420px}
+.manual-circle-track:before{content:"";position:absolute;top:22px;left:16.66%;right:16.66%;height:2px;background:currentColor;opacity:.23;pointer-events:none}
+.manual-circle-step{display:flex;flex-direction:column;align-items:center;gap:.3rem;position:relative;background:transparent;border:0;color:inherit;font:inherit;cursor:pointer;padding:0;min-width:0;line-height:1.12}
+.manual-circle-number{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;border:1px solid currentColor;background:Canvas;color:CanvasText;font-weight:650;font-size:1rem;box-sizing:border-box}
+.manual-circle-step[aria-checked="true"] .manual-circle-number{background:#16744c;color:#fff;border-color:#16744c;box-shadow:0 0 0 3px #16744c33}
+.manual-circle-label{font-size:.72rem;text-align:center;overflow-wrap:anywhere}
+.manual-circle-step:focus-visible{outline:2px solid currentColor;outline-offset:3px;border-radius:8px}
+.manual-circle-notice{font-size:.75rem;min-height:0;margin:.2rem 0}
+.manual-circle-notice:empty{display:none}

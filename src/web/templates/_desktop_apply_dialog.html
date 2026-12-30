@@ -1,14 +1,6 @@
 {% if desktop_apply_workflow.manual_only %}
-<dialog class="desktop-apply-dialog" data-apply-mode="manual" aria-labelledby="desktop-apply-title">
-  <form class="desktop-apply-form">
-    <header><p class="eyebrow">Application</p><h2 id="desktop-apply-title">Apply</h2><p class="desktop-apply-job"></p></header>
-    <label class="desktop-apply-check"><input type="checkbox" name="message_sent"> I sent the LinkedIn message manually</label>
-    <p class="desktop-apply-hint">Confirm this to track the application. Nothing is sent automatically.</p>
-    <p class="desktop-apply-message" data-manual-notice role="status" aria-live="polite"></p>
-    <div class="desktop-apply-footer"><button type="button" class="button secondary" data-manual-cancel>Cancel</button><button class="button" type="submit" data-manual-confirm disabled>Apply</button></div>
-  </form>
-</dialog>
-<script src="{{ url_for('static', path='manual-apply.js') }}?v=1" defer></script>
+<script src="{{ url_for('static', path='manual-apply.js') }}?v=2" defer></script>
+<link rel="stylesheet" href="{{ url_for('static', path='manual-apply.css') }}">
 {% else %}
 <dialog class="desktop-apply-dialog" data-apply-mode="{{ 'real' if real_apply else 'preview' }}" aria-labelledby="desktop-apply-title">
   <form class="desktop-apply-form">

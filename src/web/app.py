@@ -337,6 +337,17 @@ def create_app(
                    if triage_enabled and desktop_apply_preview is None else None)
     if manual_jobs:
         repository = manual_jobs
+        if getattr(real_apply, "manual_only", False):
+            from src.applications.manual_apply import ManualSnapshot
+            canonical_read = real_apply.read_job
+            canonical_cas = real_apply.compare_and_set
+            def read_overlay(job_id):
+                if job_id <= 4_000_000_000_000:
+                    return canonical_read(job_id)
+                job = manual_jobs.get_by_id(job_id)
+                return ManualSnapshot.from_job(job) if job is not None else None
+            real_apply.read_job = read_overlay
+            real_apply.compare_and_set = manual_jobs.status_writer(canonical_cas)
 
         @app.post("/jobs/import", include_in_schema=False)
         async def add_job_post(request: Request):

@@ -47,7 +47,7 @@ _REAL_PDF_PATH = re.compile(r"/jobs/[1-9][0-9]{0,17}/apply/pdf/[0-9a-f]{32}", re
 _PREVIEW_PDF_PATH = re.compile(r"/jobs/[1-9][0-9]{0,17}/apply-preview/pdf/[0-9a-f]{32}", re.ASCII)
 _PREVIEW_ASSETS = {"/mobile-apply-preview.css": ("mobile-apply-preview.css", "text/css"),
                    "/mobile-apply-preview.js": ("mobile-apply-preview.js", "application/javascript"),
-                   "/manual-apply.js": ("manual-apply.js", "application/javascript")}
+                   "/manual-apply.js": ("manual-apply.js", "application/javascript"), "/manual-apply.css": ("manual-apply.css", "text/css")}
 _ASSETS = {
     "/manifest.webmanifest": ("mobile-manifest.webmanifest", "application/manifest+json"),
     "/app.css": ("mobile.css", "text/css"),
@@ -196,6 +196,17 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
     if manual_jobs:
         jobs = manual_jobs
         status_writer = manual_jobs.status_writer(status_writer)
+        if getattr(real_apply, "manual_only", False):
+            from src.applications.manual_apply import ManualSnapshot
+            canonical_read = real_apply.read_job
+            canonical_cas = real_apply.compare_and_set
+            def read_overlay(job_id):
+                if job_id <= 4_000_000_000_000:
+                    return canonical_read(job_id)
+                job = manual_jobs.get_current(job_id)
+                return ManualSnapshot.from_job(job) if job is not None else None
+            real_apply.read_job = read_overlay
+            real_apply.compare_and_set = manual_jobs.status_writer(canonical_cas)
 
     if real_apply is not None:
         legacy_writer = status_writer

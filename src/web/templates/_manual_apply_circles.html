@@ -1,0 +1,8 @@
+<section class="manual-circle-progress" data-manual-progress data-job-id="{{ job.id }}" data-record-id="{{ progress.artifact_id if progress else '' }}" data-revision="{{ progress.revision if progress else 0 }}" data-csrf="{{ progress_token }}" aria-label="Application progress">
+  <div class="manual-circle-track" role="group" aria-label="Three independent application milestones">
+  {% for key,label,at in [('message_sent','Message sent',progress.message_sent_at if progress else none),('contact_replied','Reply received',progress.contact_replied_at if progress else none),('referral_email_received','Referral email',progress.referral_email_received_at if progress else none)] %}
+    <button type="button" class="manual-circle-step" data-manual-toggle="{{ key }}" role="checkbox" aria-checked="{{ 'true' if at else 'false' }}" aria-label="{{ label }}"><span class="manual-circle-number" aria-hidden="true">{{ loop.index }}</span><span class="manual-circle-label">{{ label }}</span></button>
+  {% endfor %}
+  </div>
+  <p class="manual-circle-notice" data-manual-progress-notice role="status" aria-live="polite"></p>
+</section>
