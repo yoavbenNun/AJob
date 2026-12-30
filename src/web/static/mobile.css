@@ -536,7 +536,11 @@ input[type="submit"]:is(:active, [data-press-feedback]):not(:focus-visible) { ou
 .results--shared .job-chips { display:block; }
 .results--shared .job-badges { flex-wrap:wrap; }
 .results--shared .job-extra-chip { display:inline-flex; }
-.card-top-grip { justify-self:center; width:44px; margin-top:-.55rem; z-index:1; }
+/* Separate the handle from the title grid row: neither reserves a column
+   beside the other, even for long job titles on a narrow mobile screen. */
+.job-list-item .job-copy { grid-template-columns:minmax(0,1fr); }
+.job-list-item .job-copy > strong { width:100%; min-width:0; grid-column:1/-1; padding-inline:0; }
+.card-top-grip { grid-column:1/-1; justify-self:center; width:44px; margin-top:-.7rem; margin-bottom:-.1rem; z-index:1; }
 .card-footer-actions {
   display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
   align-items:center; gap:.2rem; margin-top:.18rem;
@@ -547,51 +551,59 @@ input[type="submit"]:is(:active, [data-press-feedback]):not(:focus-visible) { ou
 .card-footer-actions .job-quick { z-index:1; }
 .results--shared .card-footer-actions .job-quick-official { padding-inline:.55rem; }
 .results--shared .card-footer-actions .job-quick-official span { display:inline; }
-/* A quiet red Dismiss and the existing green Apply share the bottom row. */
+/* Native-style tinted capsule actions: Apply on the left, Dismiss on the right. */
 .card-bottom-actions {
   position:relative; z-index:1; display:grid; grid-template-columns:minmax(0,1fr);
-  gap:.42rem; align-items:center;
+  gap:.38rem; align-items:center;
 }
 .card-bottom-actions:has(.card-dismiss):has(.mobile-apply-open) {
   grid-template-columns:repeat(2,minmax(0,1fr));
 }
 .card-bottom-actions:not(:has(button)) { display:none; }
-.card-bottom-actions .mobile-apply-open { width:100%; min-width:0; }
+.card-bottom-actions > .mobile-apply-open,
+.card-bottom-actions > .mobile-apply-action { grid-column:1; grid-row:1; }
+.card-bottom-actions > .card-dismiss { grid-column:1; grid-row:1; }
+.card-bottom-actions:has(.mobile-apply-open) > .card-dismiss { grid-column:2; }
+.card-bottom-actions .mobile-apply-action { margin:0; width:100%; }
+.card-bottom-actions .manual-circle-notice { grid-column:1/-1; grid-row:2; }
+.card-bottom-actions .mobile-apply-open,
+.card-bottom-actions .card-dismiss {
+  width:100%; min-width:0; min-height:44px; display:inline-flex;
+  align-items:center; justify-content:center; gap:.32rem;
+  padding:.42rem .68rem; border:0; border-radius:999px; box-shadow:none;
+  font-size:.84rem; font-weight:700; line-height:1.2; cursor:pointer;
+}
+.card-action-icon { flex:none; pointer-events:none; }
 .card-bottom-actions .primary-button.mobile-apply-open {
-  color:#24664c; color:light-dark(#24664c,#b3dfc1); background:transparent;
-  border-color:color-mix(in srgb,currentColor 29%,transparent); box-shadow:none;
+  color:#24664c; color:light-dark(#24664c,#b3dfc1);
+  background:color-mix(in srgb,currentColor 10%,transparent);
+}
+.card-bottom-actions .card-dismiss {
+  color:#9a4c4d; color:light-dark(#9a4c4d,#f0a7a7);
+  background:color-mix(in srgb,currentColor 9%,transparent);
 }
 :root[data-theme="dark"] .card-bottom-actions .primary-button.mobile-apply-open { color:#b3dfc1; }
+:root[data-theme="dark"] .card-bottom-actions .card-dismiss { color:#f0a7a7; }
 @media (prefers-color-scheme:dark) {
   :root:not([data-theme]) .card-bottom-actions .primary-button.mobile-apply-open { color:#b3dfc1; }
+  :root:not([data-theme]) .card-bottom-actions .card-dismiss { color:#f0a7a7; }
 }
-.card-bottom-actions .primary-button.mobile-apply-open:is(:active,[data-press-feedback]):not(:disabled) {
-  background:color-mix(in srgb,currentColor 12%,transparent);
-  box-shadow:inset 0 0 0 1px currentColor;
-}
+.card-bottom-actions .card-dismiss::before { content:none; }
 .card-bottom-actions .primary-button.mobile-apply-open:focus-visible,
 .card-bottom-actions .card-dismiss:focus-visible {
   outline:2px solid currentColor; outline-offset:2px;
 }
 @media (hover:hover) {
-  .card-bottom-actions .primary-button.mobile-apply-open:hover:not(:disabled) {
-    background:color-mix(in srgb,currentColor 7%,transparent);
+  .card-bottom-actions .primary-button.mobile-apply-open:hover:not(:disabled),
+  .card-bottom-actions .card-dismiss:hover:not(:disabled) {
+    background:color-mix(in srgb,currentColor 15%,transparent);
   }
 }
-.card-bottom-actions .mobile-apply-action { margin:0; width:100%; }
-.card-bottom-actions .manual-circle-notice { grid-column:1/-1; }
-.card-bottom-actions .card-dismiss {
-  width:100%; min-height:44px; padding:.45rem .75rem; cursor:pointer;
-  color:#9a4c4d; color:light-dark(#9a4c4d,#f0a7a7); background:transparent;
-  border:1px solid color-mix(in srgb,currentColor 29%,transparent); border-radius:.7rem;
-  font-size:.83rem; font-weight:720; line-height:1.2;
+.card-bottom-actions .primary-button.mobile-apply-open:is(:active,[data-press-feedback]):not(:disabled),
+.card-bottom-actions .card-dismiss:is(:active,[data-press-feedback]):not(:disabled) {
+  background:color-mix(in srgb,currentColor 21%,transparent);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 40%,transparent);
 }
-:root[data-theme="dark"] .card-bottom-actions .card-dismiss { color:#f0a7a7; }
-@media (prefers-color-scheme:dark) {
-  :root:not([data-theme]) .card-bottom-actions .card-dismiss { color:#f0a7a7; }
-}
-.card-bottom-actions .card-dismiss::before { content:none; }
-.card-bottom-actions .card-dismiss:active { background:color-mix(in srgb,currentColor 8%,transparent); }
 
 .job-list-item[hidden] { display:none !important; }
 .job-move-note { display:flex; flex-wrap:wrap; gap:.65rem; align-items:center; }

@@ -328,6 +328,9 @@ def test_homepage_select_second_row_and_applied_badges_both_layouts(setup):
 def test_mobile_card_controls_and_bottom_actions(setup,tmp_path,width,height,scheme):
     fixture,root,stores,calls,read,cas,desktop,mobile=setup
     first=fixture.job_ids[0]
+    title="Software Verification Intern"
+    with closing(sqlite3.connect(fixture.database_path)) as db, db:
+        db.execute("UPDATE job_postings SET title=? WHERE id=?", (title,first))
     with served(mobile,True) as origin, sync_playwright() as pw:
         channel=os.environ.get("AJOB_TEST_BROWSER_CHANNEL")
         if not channel and not Path(pw.chromium.executable_path).is_file():
@@ -353,10 +356,23 @@ def test_mobile_card_controls_and_bottom_actions(setup,tmp_path,width,height,sch
             note_control=card.locator(".card-note")
             assert note_control.evaluate("el => {const n=el.getBoundingClientRect(),c=el.closest('.job').getBoundingClientRect();return c.right-n.right<30 && n.width>=44 && n.height>=44;}")
             dismiss=card.locator(".card-dismiss")
-            assert dismiss.evaluate("el=>{const d=el.getBoundingClientRect(),a=el.parentElement.querySelector('[data-manual-start]').getBoundingClientRect(); return d.right<=a.left && Math.abs(d.top-a.top)<1 && Math.abs(d.width-a.width)<1 && d.height>=44 && a.height>=44 && getComputedStyle(el).backgroundColor==='rgba(0, 0, 0, 0)';}")
-            # Both actions are quiet outlined buttons, with distinct red/green
-            # text and no filled or gradient background in either color scheme.
-            assert button.evaluate("el=>getComputedStyle(el).backgroundColor==='rgba(0, 0, 0, 0)' && getComputedStyle(el).backgroundImage==='none'")
+            assert dismiss.evaluate("el=>{const d=el.getBoundingClientRect(),a=el.parentElement.querySelector('[data-manual-start]').getBoundingClientRect(); return a.right<=d.left && Math.abs(d.top-a.top)<1 && Math.abs(d.width-a.width)<1 && d.height>=44 && a.height>=44;}")
+            # Native-style tinted capsules, distinct accessible colors, no
+            # gradient or heavy visible border in either theme.
+            for control in (button,dismiss):
+                assert control.evaluate("el=>{const c=getComputedStyle(el);return c.backgroundColor!=='rgba(0, 0, 0, 0)' && c.backgroundImage==='none' && c.borderTopWidth==='0px' && parseFloat(c.borderTopLeftRadius)>=20;}")
+                expect(control.locator('.card-action-icon')).to_have_attribute("aria-hidden","true")
+            expect(button).to_have_accessible_name("Apply")
+            expect(dismiss).to_have_accessible_name(f"Dismiss {title}")
+            title_link=card.locator(".job-detail-trigger")
+            expect(title_link).to_have_text(title)
+            assert title_link.evaluate("el=>{const t=el.parentElement.getBoundingClientRect(), c=el.closest('.job-copy').getBoundingClientRect(), r=document.createRange();r.selectNodeContents(el);return Math.abs(t.width-c.width)<1 && r.getClientRects().length===1;}")
+            # If a failed Apply needs an inline status message, both buttons
+            # stay on the same row and the notice spans the full row beneath.
+            notice=card.locator("[data-manual-start-notice]")
+            notice.evaluate("el=>el.textContent='Synthetic status message'")
+            assert notice.evaluate("el=>{const n=el.getBoundingClientRect(),a=el.parentElement.querySelector('[data-manual-start]').getBoundingClientRect(),d=el.parentElement.querySelector('.card-dismiss').getBoundingClientRect();return n.top>=Math.max(a.bottom,d.bottom) && Math.abs(a.top-d.top)<1;}")
+            notice.evaluate("el=>el.textContent=''")
             assert button.evaluate("el=>getComputedStyle(el).color")==("rgb(179, 223, 193)" if scheme=="dark" else "rgb(36, 102, 76)")
             assert dismiss.evaluate("el=>getComputedStyle(el).color")==("rgb(240, 167, 167)" if scheme=="dark" else "rgb(154, 76, 77)")
             expect(card.locator(".card-bottom-actions")).to_have_count(1)
