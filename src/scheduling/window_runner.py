@@ -26,6 +26,8 @@ def _summary(store, slot):
         summary.status = window['status']
         summary.failure_reason = window['error_type']
     count = store.execute('SELECT count(*) AS n FROM notification_outbox WHERE origin_slot=?', (slot,)).fetchone()['n']
+    from src.storage.provider_quota import provider_report_for_slot
+    summary.provider_discovery = provider_report_for_slot(store, slot)
     summary.jobs_saved = max(summary.jobs_saved, count)
     return summary
 
@@ -77,6 +79,7 @@ def scheduled_tick(companies, repository, settings, *, recommendations=None,
                         lost_lease[0] = not store.heartbeat()
                         return lost_lease[0]
                     return False
+                direct_started = time.monotonic()
                 try:
                     result = scanner(remaining, store, run_id, slot, cancelled=cancelled,
                                      scan_seconds=min(3600, available), source_seconds=300)
@@ -89,6 +92,22 @@ def scheduled_tick(companies, repository, settings, *, recommendations=None,
                         result.status = 'partial'
                 elif not remaining:
                     result.status = 'full'
+                from src.scheduling.goozali_window import provider_enabled, run_provider_window
+                if provider_enabled() and not cancelled():
+                    seconds = min(max(0, min(3600, available) - (time.monotonic() - direct_started)),
+                                  max(0, (deadline - clock()).total_seconds() - 600))
+                    try:
+                        provider = run_provider_window(store, run_id, slot, seconds=seconds, cancelled=cancelled)
+                        if provider is not None:
+                            print(json.dumps(dict(event="goozali_discovery", slot=slot,
+                                state=provider["state"], completed=provider["completed"],
+                                expected=provider["expected"], candidates=provider["provider_candidates"],
+                                counts=provider["counts"])), flush=True)
+                            if provider["state"] != "complete":
+                                print("::warning::Goozali provider pass incomplete; direct source coverage is unchanged.")
+                    except (RuntimeError, OSError, ValueError) as error:
+                        print(json.dumps(dict(event="goozali_discovery_error", slot=slot,
+                                             error_type=type(error).__name__)), flush=True)
             enabled_names = [c.name for c in companies if c.enabled]
             try:
                 coverage = store.finish_window(run_id, result, enabled_names)
