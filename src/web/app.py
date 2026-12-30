@@ -305,6 +305,7 @@ def create_app(
             "storage": storage,
             "started_at": app_started_at.isoformat(),
             "strict_student_feed": strict_student,
+            "stage_a_decisions": stage_a_enabled(),
             **({"real_apply_ready": real_apply.available} if real_apply is not None else {}),
         }
 

@@ -14,6 +14,7 @@ from src.resume.safe_profile import load_safe_profile_json
 from src.web.mobile import MobileAccess, create_mobile_app
 from src.web.mobile_repository import MobileJobs
 from src.storage.postgres_source_coverage import POSTGRES_OPT_IN
+from src.matching.stage_a_decisions import enabled as stage_a_enabled
 
 
 def configured_profile():
@@ -74,6 +75,7 @@ def main() -> int:
                           database_url=os.environ.get("AJOB_MOBILE_DATABASE_URL", ""))
         jobs.verify()
         profile = configured_profile()
+        print(f"Stage A decisions enabled: {stage_a_enabled()}", flush=True)
     except Exception:
         # Neither DSNs nor profile/configuration values belong in startup logs.
         print("Mobile AJob configuration or read-only job-store verification failed.", file=sys.stderr)

@@ -268,6 +268,37 @@ $wrapperPath = Join-Path $fixture 'run.ps1'
 $result = & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $wrapperPath -Launcher $fixtureLauncher -Root $fixture 2>&1
 Assert ($LASTEXITCODE -eq 1) 'Exited startup must return failure'
 Assert (($result -join "`n") -like '*did not become ready*') 'Dead child must reach controlled startup failure without waiting or stopping unrelated processes'
+
+# Test only the flag-propagation branches from both launchers. No User registry
+# values are read or written and no application is launched.
+$flagBefore = [Environment]::GetEnvironmentVariable('AJOB_STAGE_A_DECISIONS', 'Process')
+try {
+    foreach ($launcherName in @('launch_published_dashboard.ps1', 'start_private_mobile.ps1')) {
+        $flagAst = [Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PSScriptRoot ('..\scripts\' + $launcherName)), [ref]$tokens, [ref]$parseErrors)
+        Assert ($parseErrors.Count -eq 0) 'Stage A launcher must parse'
+        $branch = @($flagAst.FindAll({param($node)
+            $node -is [Management.Automation.Language.IfStatementAst] -and
+            $node.Clauses[0].Item1.Extent.Text -eq '$null -ne $stageAPreference'
+        }, $true))
+        Assert ($branch.Count -eq 1) 'Each launcher must explicitly propagate the owner preference'
+        foreach ($case in @(
+            @{Preference=$null;Inherited=$null;Expected=$null},
+            @{Preference=$null;Inherited='1';Expected='1'},
+            @{Preference='1';Inherited='0';Expected='1'},
+            @{Preference='0';Inherited='1';Expected='0'},
+            @{Preference='invalid';Inherited='1';Expected='0'}
+        )) {
+            [Environment]::SetEnvironmentVariable('AJOB_STAGE_A_DECISIONS', $case.Inherited, 'Process')
+            $stageAPreference = $case.Preference
+            . ([scriptblock]::Create($branch[0].Extent.Text))
+            Assert ([Environment]::GetEnvironmentVariable('AJOB_STAGE_A_DECISIONS','Process') -ceq $case.Expected) 'Stage A opt-in precedence/rollback mismatch'
+        }
+    }
+}
+finally {
+    [Environment]::SetEnvironmentVariable('AJOB_STAGE_A_DECISIONS', $flagBefore, 'Process')
+}
 Write-Output "PASS: $script:assertions assertions; raw TCP states, listener deduplication, ownership, reuse, readiness and safe termination."
 # The expected failed child leaves LASTEXITCODE=1. Report this test script's
 # successful assertions explicitly to callers such as the Actions shell wrapper.
