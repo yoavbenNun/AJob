@@ -1,6 +1,7 @@
 """Private AJob job browser. Optional writes are status and manual view preferences."""
 
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 import re
 import hmac
@@ -212,7 +213,8 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
         legacy_writer = status_writer
 
         def status_writer(job_id, target, expected):
-            job = jobs.get_by_id(job_id)
+            # Mutation gates must not inspect an earlier read-only snapshot.
+            job = getattr(jobs, "get_current", jobs.get_by_id)(job_id)
             if job is None or job.status != expected or target == "applied":
                 return False
             if not real_apply.supports(job):
@@ -227,6 +229,9 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
     notes = MobileNotes(notes_path) if notes_path is not None else None
     notes_key = secrets.token_bytes(32) if notes else None
     policy = MobileMatchPolicy(profile)
+    # Immutable location-label classification alone; no job, status, score,
+    # notes or personal data cached. Unknown/changed labels use current text.
+    classify_destination = lru_cache(maxsize=512)(classify_job_location)
     status_enabled = status_writer is not None
     status_key = secrets.token_bytes(32) if status_enabled else None
 
@@ -307,7 +312,7 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
         company_options = set()
         for job in records:
             destination = resolve_job_destination(job.location, job.description)
-            place = classify_job_location(destination)
+            place = classify_destination(destination)
             manual_job = manual_jobs and job.source == MANUAL_JOB_SOURCE
             if (scope == "israel" and not place.eligible and not manual_job
                     or scope == "review" and place.status != "unknown"):
@@ -399,7 +404,7 @@ def create_mobile_app(jobs, access: MobileAccess, *, profile=None, status_writer
         stage = None
         if shared:
             try:
-                place = classify_job_location(resolve_job_destination(job.location, job.description))
+                place = classify_destination(resolve_job_destination(job.location, job.description))
                 stage, _ = pick_stage(job, place, legacy, choices)
             except Exception:
                 pass
