@@ -20,6 +20,7 @@ import time
 import sqlite3
 import threading
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -241,7 +242,7 @@ def create_app(
         return result
 
     def current_match(profile, resume, job):
-        key = (*resume_revision(resume), profile, job.title,
+        key = (*resume_revision(resume), datetime.now(ZoneInfo("Asia/Jerusalem")).date(), profile, job.title,
                job.company, job.location, job.job_url, job.description, job.requirements)
         with match_cache_lock:
             cached = match_cache.get(key)
@@ -543,26 +544,40 @@ def create_app(
                 # A malformed posting cannot disable matching for every job.
                 resume_match_failed_ids.add(job_id)
 
+        # The local workspace's authoritative buckets do not depend on fit
+        # scores when Stage A, a manual view, or a committed status determines
+        # membership. Only legacy automatic candidates need an upfront match.
+        # Score every actual visible card below, including manual imports.
+        local_parity = not cloud_services and (strict_student or stage_a_enabled())
+        overrides = private_dashboard_views() if local_parity else {}
+        choices = triage_choices(overrides) if local_parity else {}
         needed = {}
         if active_profile is not None:
-            # Scores are needed only for cards in this view and the domestic
-            # counts. In the strict feed, reject conclusive posting evidence
-            # before performing expensive resume matching. Possible and All
-            # still need scores even when a posting cannot pass the strict feed.
-            needed = {
-                job.id: job for job in counter_candidates
-                if job.id is not None and can_pass_strict_feed(job)
-            }
-            if strict_student and not cloud_services:
+            if local_parity:
+                if not stage_a_enabled():
+                    needed = {
+                        job.id: job for job in counter_candidates
+                        if job.id is not None and job.status == "new"
+                        and job.id not in overrides and not choices.get(job.id)
+                        and not (manual_jobs and job.source == MANUAL_JOB_SOURCE)
+                        and can_pass_strict_feed(job)
+                    }
+            else:
+                # Legacy/cloud filtering still relies on precomputed scores.
+                needed = {
+                    job.id: job for job in counter_candidates
+                    if job.id is not None and can_pass_strict_feed(job)
+                }
+                if strict_student and not cloud_services:
+                    needed.update(
+                        (job.id, job) for job in domestic_jobs
+                        if job.id is not None and job.is_relevant and job.status != "ignored"
+                        and can_pass_strict_feed(job)
+                    )
                 needed.update(
-                    (job.id, job) for job in domestic_jobs
-                    if job.id is not None and job.is_relevant and job.status != "ignored"
-                    and can_pass_strict_feed(job)
+                    (job.id, job) for job in visible_candidates
+                    if job.id is not None and (relevance != "relevant" or can_pass_strict_feed(job))
                 )
-            needed.update(
-                (job.id, job) for job in visible_candidates
-                if job.id is not None and (relevance != "relevant" or can_pass_strict_feed(job))
-            )
             for job_id, job in needed.items():
                 calculate_match(job_id, job)
 
@@ -576,17 +591,12 @@ def create_app(
                     and can_pass_strict_feed(needed[job_id])
                 ))
             }
-        # The private local dashboard follows the same Matches/Possible rules
-        # as the iPhone. Do not change the hosted dashboard or scanner behavior.
-        local_parity = not cloud_services and (strict_student or stage_a_enabled())
         buckets = {}
         if local_parity:
-            overrides = private_dashboard_views()
-            choices = triage_choices(overrides)
             buckets = {
                 job.id: triage_stage(
                     job, overrides.get(job.id), choices.get(job.id), job_matches.get(job.id),
-                    job.id in domestic_ids and job.is_relevant and can_pass_strict_feed(job),
+                    job.id in needed,
                 )
                 for job in visible_pool
             }
