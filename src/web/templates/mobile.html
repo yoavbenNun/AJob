@@ -5,18 +5,19 @@
 {% set titles = {'matches':'Relevant Roles','possible':'Needs Review','reviewed':'Reviewed','applied':'Applied','all':'All Discoveries'} %}
 {% set explanations = {'matches':'Roles that meet your verified requirements.', 'possible':'Promising roles that still need verification.', 'reviewed':'Roles you have reviewed.', 'applied':'Roles you have applied to.', 'all':'Every collected role that fits these filters, regardless of stage.'} %}
 {% endif %}
-{% block header_brand %}{% endblock %}
 {% block content %}
 <section class="intro intro--wordmark" aria-labelledby="page-title">
   <h1 id="page-title"><a href="/" class="intro-wordmark" aria-label="AJob"><span aria-hidden="true">A</span><span aria-hidden="true" class="intro-wordmark-j">J</span><span aria-hidden="true">o</span><span aria-hidden="true">b</span></a></h1>
   <div class="scan-coverage-line">
-    {% if source_health and source_health.coverage and source_health.coverage.expected is defined and source_health.coverage.expected is not none %}
-    {% set report = 'Last reported scan: ' ~ source_health.coverage.completed ~ '/' ~ source_health.coverage.expected ~ ' sources complete' ~ (' (partial)' if source_health.coverage.completed < source_health.coverage.expected else '') ~ ' · ' ~ source_health.slot %}
-    <details class="intro-monitor-disclosure"><summary class="intro-monitor-count"><strong>{{ source_health.coverage.expected }}</strong> Companies monitored</summary><div class="intro-scan-report">{{ report }}</div></details>
-    {% else %}
-    <span class="intro-monitor-count">Scan coverage unavailable.</span>
-    {% endif %}
-    <span class="intro-scan-schedule" title="Approximate local scan times (Israel)" aria-label="Approximate scan schedule, 8 AM, 11 AM, 4 PM Israel time"><span>Approx. schedule</span> 8 AM · 11 AM · 4 PM</span>
+    <details class="intro-monitor-disclosure">
+      <summary class="intro-monitor-count" title="Configured company count, not a completed-scan total"><strong>52</strong> Companies scanned</summary>
+      <div class="intro-scan-report">Configured company list: 52. Not a completed-scan total.
+        {% if source_health and source_health.coverage and source_health.coverage.expected is defined and source_health.coverage.expected is not none %}
+        Last reported scan: {{ source_health.coverage.completed }}/{{ source_health.coverage.expected }} sources complete{% if source_health.coverage.completed < source_health.coverage.expected %} (partial){% endif %} &middot; {{ source_health.slot }}
+        {% else %}Scan coverage unavailable.{% endif %}
+      </div>
+    </details>
+    <span class="intro-scan-schedule" title="Approximate local scan times (Israel)" aria-label="Approximate scan schedule, 8 AM, 11 AM, 4 PM Israel time"><span>Schedule</span> 8 AM · 11 AM · 4 PM</span>
   </div>
 </section>
 <nav class="views{% if shared_triage %} views--shared{% endif %}" aria-label="Job views" data-job-views>

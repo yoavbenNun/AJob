@@ -146,9 +146,10 @@ def test_mobile_renders_only_coverage_line_and_preserves_private_boundary(tmp_pa
         page = client.get("/")
         assert page.status_code == 200
         assert "Last reported scan: 1/3 sources complete (partial)" in page.text
-        assert "<strong>3</strong> Companies monitored" in page.text
+        assert "<strong>52</strong> Companies scanned" in page.text
+        assert "Configured company list: 52. Not a completed-scan total." in page.text
         assert '<details class="intro-monitor-disclosure">' in page.text
-        assert '<summary class="intro-monitor-count">' in page.text
+        assert '<summary class="intro-monitor-count" title="Configured company count, not a completed-scan total">' in page.text
         assert "8 AM · 11 AM · 4 PM" in page.text
         assert "2026-01-01 09:17 UTC" in page.text
 

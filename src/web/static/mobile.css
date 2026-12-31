@@ -762,7 +762,6 @@ textarea.card-note-input:focus-visible { outline:1px solid var(--strong); outlin
 .results--shared .job-list-item .job-copy > strong { font-size:1.12rem; line-height:1.3; }
 
 /* Approved mobile-list wordmark, confined to the intro card. */
-.site-header .header-content:not(:has(.brand)) { justify-content:flex-end; }
 .intro.intro--wordmark {
   margin-block:.28rem .65rem; padding:.7rem 1rem .66rem;
   border:1px solid #356763; border-radius:1.1rem;
@@ -797,16 +796,16 @@ textarea.card-note-input:focus-visible { outline:1px solid var(--strong); outlin
 .intro-monitor-disclosure summary:focus-visible { outline-color:#f7f9fb; }
 .intro-scan-report { white-space:normal; color:#e7f0f8; line-height:1.45; margin-top:.18rem; }
 .intro-monitor-count strong { color:#f8fafc; font-weight:800; }
-.intro-scan-schedule { white-space:nowrap; font-size:.63rem; color:#f2fbf8; }
+.intro-scan-schedule { white-space:nowrap; font-size:.63rem; color:#f2fbf8; margin-left:auto; }
 .intro-scan-schedule > span { font-weight:600; margin-right:.12rem; }
 @media (prefers-reduced-motion:no-preference) {
   .intro--wordmark .intro-wordmark-j { animation:wordmark-j-spin 3s ease-in-out infinite; }
   .intro--wordmark::after {
-    content:""; display:block; position:absolute; inset:-28% auto -28% -54%;
-    width:47%; height:156%; border-radius:0; z-index:0;
-    background:linear-gradient(90deg,transparent 4%,#c9efff08 19%,#cdf3f52b 35%,#f3ffff51 50%,#d6f3ff24 68%,transparent 93%);
-    box-shadow:none; pointer-events:none; transform:translateX(0) skewX(-19deg); opacity:0;
-    mask-image:linear-gradient(#000 0% 56%,#0002 70%);
+    content:""; display:block; position:absolute; inset:0;
+    width:auto; height:auto; border-radius:inherit; z-index:0;
+    background:linear-gradient(135deg,transparent 35%,#c9efff08 43%,#cdf3f52b 47%,#f3ffff51 50%,#d6f3ff24 53%,transparent 65%);
+    background-size:240% 240%; background-position:100% 100%;
+    box-shadow:none; pointer-events:none; opacity:0;
     animation:wordmark-gloss-sweep 3s ease-out infinite;
   }
   .intro--wordmark:focus-within .intro-wordmark-j,
@@ -824,8 +823,8 @@ textarea.card-note-input:focus-visible { outline:1px solid var(--strong); outlin
   86%,99.99% { transform:translateY(0) rotate(360deg) scale(1); }
 }
 @keyframes wordmark-gloss-sweep {
-  0%,86% { transform:translateX(0) skewX(-19deg); opacity:0; }
+  0%,86% { background-position:100% 100%; opacity:0; }
   87% { opacity:.9; }
   93% { opacity:1; }
-  99.8%,100% { transform:translateX(395%) skewX(-19deg); opacity:0; }
+  99.8%,100% { background-position:0% 0%; opacity:0; }
 }
