@@ -1,5 +1,6 @@
 """Hermetic real mobile template tests: no real CV, account, phone or network."""
 from io import BytesIO
+import json
 import os
 from pathlib import Path
 import re
@@ -235,12 +236,50 @@ def test_compact_production_list_without_apply(demo,width,height,theme):
                 page.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
                 page.goto(origin+"/?view=matches")
                 expect(page.locator(".views [aria-current=page]")).to_have_text("Relevant Roles")
-                expect(page.locator("link[href='/app.css?v=20261231-petrol-wordmark']")).to_have_count(1)
+                expect(page.locator("link[href='/app.css?v=20261231-petrol-disclosure']")).to_have_count(1)
                 expect(page.get_by_role("heading",name="AJob")).to_have_count(1)
                 expect(page.locator(".intro-wordmark")).to_have_text("AJob")
                 expect(page.locator(".site-header .brand")).to_have_count(0)
-                expect(page.locator(".intro-scan-schedule")).to_have_text("Schedule 8 AM · 11 AM · 4 PM")
+                expect(page.locator(".intro-scan-schedule")).to_have_text("Approx. schedule 8 AM · 11 AM · 4 PM")
                 expect(page.locator(".intro-monitor-count")).to_have_text("Scan coverage unavailable.")
+                # A real synthetic aggregate is exposed on touch or keyboard without
+                # showing a misleading completed fraction in the closed card.
+                from src.scheduling.source_health_snapshot import KIND
+                (store.root/"no-source-health.json").write_text(json.dumps({
+                    "kind":KIND,"version":1,"slot":"2026-01-01T09:17:00+00:00",
+                    "coverage":{"completed":43,"expected":52,"deferred":9}
+                }),encoding="utf-8")
+                page.reload()
+                disclosure=page.locator(".intro-monitor-disclosure")
+                summary=disclosure.locator("summary")
+                report=disclosure.locator(".intro-scan-report")
+                expect(summary).to_have_text("52 Companies monitored")
+                expect(report).to_be_hidden()
+                # Native details is accessible and usable without relying on hover.
+                summary.tap()
+                expect(report).to_have_text("Last reported scan: 43/52 sources complete (partial) · 2026-01-01 09:17 UTC")
+                expect(report).to_be_visible()
+                summary.focus()
+                summary.press("Enter")
+                expect(report).to_be_hidden()
+                summary.press("Space")
+                expect(report).to_be_visible()
+                summary.tap()
+                expect(report).to_be_hidden()
+                summary.blur()
+                colors=page.locator(".intro").evaluate(r"""el=>{
+                  const rgb=x=>getComputedStyle(x).color.match(/\d+/g).map(Number);
+                  const l=c=>c.map(x=>x/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((s,x,i)=>s+x*[.2126,.7152,.0722][i],0);
+                  // The left count and right schedule sit over different points
+                  // in the gradient. Bounds are conservative vs sampled
+                  // synthetic renders, including the masked highlight.
+                  const r=(c,bg)=>(l(c)+.05)/(l(bg)+.05);
+                  const count=rgb(el.querySelector('.intro-monitor-count')),schedule=rgb(el.querySelector('.intro-scan-schedule'));
+                  return {count,schedule,contrast:Math.min(r(count,[62,100,98]),r(schedule,[78,120,117]))};
+                }""")
+                assert colors["count"]==[231,240,248] and colors["schedule"]==[242,251,248],colors
+                assert colors["contrast"]>=4.5,colors
+
                 # All spin frames fit the card and keep its dimensions unchanged.
                 frames=page.locator(".intro").evaluate("""el=>{
                   const r=el.getBoundingClientRect(),j=el.querySelector('.intro-wordmark-j');
