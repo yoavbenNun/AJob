@@ -146,6 +146,10 @@ def test_mobile_renders_only_coverage_line_and_preserves_private_boundary(tmp_pa
         page = client.get("/")
         assert page.status_code == 200
         assert "Last reported scan: 1/3 sources complete (partial)" in page.text
+        assert "<strong>3</strong> Companies monitored" in page.text
+        assert "8 AM · 11 AM · 4 PM" in page.text
+        assert "2026-01-01 09:17 UTC" in page.text
+
         assert "Source health table" not in page.text and "Earnix" not in page.text
         assert "Last reported scan" not in client.get("/", headers={"tailscale-user-login": "other@example.test"}).text
 

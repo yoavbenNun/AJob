@@ -127,7 +127,7 @@ def test_real_headless_mobile_sheet_and_keyboard_resize(demo,width,height,theme)
                 # Current real mobile CSS and original active tab retained.
                 expect(page.locator(".views [aria-current=page]")).to_have_text("Relevant Roles")
                 assert page.locator(".intro").bounding_box()["height"] < 150
-                assert page.locator(".intro").evaluate("(e) => getComputedStyle(e, '::after').display") == "none"
+                assert page.locator(".intro").evaluate("(e) => getComputedStyle(e, '::after').pointerEvents") == "none"
                 assert page.locator(".job-detail-trigger").first.bounding_box()["y"] < height - 48
                 assert page.evaluate("document.documentElement.scrollWidth") <= width
                 # Validate legibility against actual existing theme surfaces.
@@ -202,7 +202,7 @@ def test_real_headless_mobile_sheet_and_keyboard_resize(demo,width,height,theme)
     finally:
         server.should_exit=True;thread.join(timeout=10);listener.close()
 
-@pytest.mark.parametrize("width,height", [(390,844),(430,932)])
+@pytest.mark.parametrize("width,height", [(320,640),(390,844),(430,932)])
 @pytest.mark.parametrize("theme", ["light","dark"])
 def test_compact_production_list_without_apply(demo,width,height,theme):
     from src.resume.resume_parser import parse_resume_text
@@ -235,9 +235,33 @@ def test_compact_production_list_without_apply(demo,width,height,theme):
                 page.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
                 page.goto(origin+"/?view=matches")
                 expect(page.locator(".views [aria-current=page]")).to_have_text("Relevant Roles")
-                expect(page.locator("link[href='/app.css?v=20261230-compact-grip']")).to_have_count(1)
+                expect(page.locator("link[href='/app.css?v=20261231-petrol-wordmark']")).to_have_count(1)
+                expect(page.get_by_role("heading",name="AJob")).to_have_count(1)
+                expect(page.locator(".intro-wordmark")).to_have_text("AJob")
+                expect(page.locator(".site-header .brand")).to_have_count(0)
+                expect(page.locator(".intro-scan-schedule")).to_have_text("Schedule 8 AM · 11 AM · 4 PM")
+                expect(page.locator(".intro-monitor-count")).to_have_text("Scan coverage unavailable.")
+                # All spin frames fit the card and keep its dimensions unchanged.
+                frames=page.locator(".intro").evaluate("""el=>{
+                  const r=el.getBoundingClientRect(),j=el.querySelector('.intro-wordmark-j');
+                  const animations=el.getAnimations({subtree:true}).filter(a=>a.animationName?.startsWith('wordmark-'));
+                  if(animations.length!==2)return false;
+                  animations.forEach(a=>a.pause());
+                  for(let n=0;n<3000;n+=60){
+                    animations.forEach(a=>a.currentTime=n);
+                    const x=j.getBoundingClientRect(),c=el.getBoundingClientRect();
+                    if(x.left<c.left || x.right>c.right || x.top<c.top || x.bottom>c.bottom || c.height!==r.height || c.width!==r.width)return false;
+                  }
+                  return true;
+                }""")
+                assert frames
+                page.emulate_media(reduced_motion="reduce")
+                assert page.locator(".intro-wordmark-j").evaluate("el=>getComputedStyle(el).animationName")=="none"
+                assert page.locator(".intro").evaluate("el=>getComputedStyle(el,'::after').display")=="none"
+                page.emulate_media(reduced_motion="no-preference")
+
                 assert page.locator(".intro").bounding_box()["height"] < 150
-                assert page.locator(".intro").evaluate("(e) => getComputedStyle(e, '::after').display") == "none"
+                assert page.locator(".intro").evaluate("(e) => getComputedStyle(e, '::after').pointerEvents") == "none"
                 assert page.locator(".job-detail-trigger").first.bounding_box()["y"] < height - 48
                 assert page.evaluate("document.documentElement.scrollWidth") <= width
                 expect(page.locator("[data-mobile-apply-open]")).to_have_count(0)

@@ -5,15 +5,19 @@
 {% set titles = {'matches':'Relevant Roles','possible':'Needs Review','reviewed':'Reviewed','applied':'Applied','all':'All Discoveries'} %}
 {% set explanations = {'matches':'Roles that meet your verified requirements.', 'possible':'Promising roles that still need verification.', 'reviewed':'Roles you have reviewed.', 'applied':'Roles you have applied to.', 'all':'Every collected role that fits these filters, regardless of stage.'} %}
 {% endif %}
+{% block header_brand %}{% endblock %}
 {% block content %}
-<section class="intro" aria-labelledby="page-title">
-  <p class="overline"><span aria-hidden="true" class="intro-dot"></span>Your job search</p>
-  <h1 id="page-title">Job opportunities</h1>
-  {% if source_health and source_health.coverage %}
-  <p class="scan-coverage-line">Last reported scan: {{ source_health.coverage.completed }}/{{ source_health.coverage.expected }} sources complete{% if source_health.coverage.completed < source_health.coverage.expected %} (partial){% endif %} &middot; {{ source_health.slot }}</p>
-  {% else %}
-  <p class="scan-coverage-line">Scan coverage unavailable.</p>
-  {% endif %}
+<section class="intro intro--wordmark" aria-labelledby="page-title">
+  <h1 id="page-title"><a href="/" class="intro-wordmark" aria-label="AJob"><span aria-hidden="true">A</span><span aria-hidden="true" class="intro-wordmark-j">J</span><span aria-hidden="true">o</span><span aria-hidden="true">b</span></a></h1>
+  <p class="scan-coverage-line">
+    {% if source_health and source_health.coverage and source_health.coverage.expected is defined and source_health.coverage.expected is not none %}
+    {% set report = 'Last reported scan: ' ~ source_health.coverage.completed ~ '/' ~ source_health.coverage.expected ~ ' sources complete' ~ (' (partial)' if source_health.coverage.completed < source_health.coverage.expected else '') ~ ' · ' ~ source_health.slot %}
+    <span class="intro-monitor-count" title="{{ report }}"><strong>{{ source_health.coverage.expected }}</strong> Companies monitored<span class="visually-hidden">. {{ report }}</span></span>
+    {% else %}
+    <span class="intro-monitor-count">Scan coverage unavailable.</span>
+    {% endif %}
+    <span class="intro-scan-schedule" title="Approximate local scan times (Israel)" aria-label="Approximate scan schedule, 8 AM, 11 AM, 4 PM Israel time"><span>Schedule</span> 8 AM · 11 AM · 4 PM</span>
+  </p>
 </section>
 <nav class="views{% if shared_triage %} views--shared{% endif %}" aria-label="Job views" data-job-views>
   {% set tabs = stage_labels.items() if shared_triage else [('matches','Matches'),('possible','Possible'),('all','All discoveries')] %}
