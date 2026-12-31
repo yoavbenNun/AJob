@@ -263,23 +263,41 @@ public static class AJobNativeTcpOwnerTableV1 {
     }
 }
 
+function Open-LoopbackOwnerProbe {
+    # Hold a fresh, bounded loopback connection only during an ownership snapshot.
+    # A successful connection does not identify its owner; an unavailable probe
+    # does not prove the port is free. All PID/creation checks remain mandatory.
+    $probe = [Net.Sockets.TcpClient]::new()
+    try {
+        $pending = $probe.ConnectAsync('127.0.0.1', 8001)
+        if ($pending.Wait(350) -and $probe.Connected) { return $probe }
+    } catch { }
+    $probe.Dispose()
+    return $null
+}
+
 function Get-RuntimeListeners([switch]$WaitForFirst) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     for ($attempt = 0; $attempt -lt 7; $attempt++) {
-        $listeners = @(Get-NativeTcpCandidates -LocalPort 8001)
-        if ($listeners.Count) { return $listeners }
-        # A native empty or failed result is not proof of a free port.
-        # Raw state 0 can identify a candidate on Windows. The caller still
-        # verifies the actual process and HTTP readiness before using it.
+        $probe = if ($WaitForFirst) { Open-LoopbackOwnerProbe } else { $null }
         try {
-            $listeners = @(Get-NetTCPConnection -LocalPort 8001 -ErrorAction Stop |
-                Where-Object { $_.OwningProcess -gt 0 -and $_.CimInstanceProperties['State'].Value -in @(0, 2) } |
-                Group-Object OwningProcess | ForEach-Object { $_.Group[0] })
-        } catch {
-            if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound_LocalPort,*') {
-                throw 'Runtime listener enumeration failed.'
+            $listeners = @(Get-NativeTcpCandidates -LocalPort 8001)
+            if ($listeners.Count) { return $listeners }
+            # A native empty or failed result is not proof of a free port.
+            # Raw state 0 can identify a candidate on Windows. The caller still
+            # verifies the actual process and HTTP readiness before using it.
+            try {
+                $listeners = @(Get-NetTCPConnection -LocalPort 8001 -ErrorAction Stop |
+                    Where-Object { $_.OwningProcess -gt 0 -and $_.CimInstanceProperties['State'].Value -in @(0, 2) } |
+                    Group-Object OwningProcess | ForEach-Object { $_.Group[0] })
+            } catch {
+                if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound_LocalPort,*') {
+                    throw 'Runtime listener enumeration failed.'
+                }
+                $listeners = @()
             }
-            $listeners = @()
+        } finally {
+            if ($probe) { $probe.Dispose() }
         }
         # Retry only an empty observation. Multiple or foreign candidates must
         # reach ownership checks immediately, not be retried away.

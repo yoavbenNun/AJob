@@ -41,6 +41,7 @@ $script:failedHttp = ""
 $script:listenerError = $null
 # Existing synthetic guards must not observe a real port through the fast path.
 function Get-NativeTcpCandidates { param([int]$LocalPort) }
+function Open-LoopbackOwnerProbe { return $null }
 function Get-NetTCPConnection {
     param($LocalPort,$State,$ErrorAction)
     if ($script:listenerError) { throw $script:listenerError }

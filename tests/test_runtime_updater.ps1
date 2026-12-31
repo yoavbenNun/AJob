@@ -162,6 +162,7 @@ $script:parentExecutable = $script:executable
 $script:serverArguments = '-m uvicorn src.web.app:app'
 # Existing synthetic guards must not observe a real port through the fast path.
 function Get-NativeTcpCandidates { param([int]$LocalPort) }
+function Open-LoopbackOwnerProbe { return $null }
 function Get-NetTCPConnection { param($LocalPort,$State,$ErrorAction)
     if ($script:listenerCount) { [PSCustomObject]@{OwningProcess=123;CimInstanceProperties=@{State=@{Value=$script:rawState}}} }
 }
